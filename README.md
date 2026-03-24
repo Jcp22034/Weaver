@@ -1,3 +1,10 @@
+# !THIS TOOL IS NOT UNDER ACTIVE DEVELOPMENT!
+This tool is no longer being updated and may not work on the most recent versions of greyhack (looking at you bash scripting update)
+
+# Last tested on game version
+0.8.5108a - Released 03/03/2024 [Patch notes](https://steamdb.info/patchnotes/13625029/)
+
+
 # Weaver: a Tool for Turning Exploits into Stories
 
 Weaver is an opensource tool made for the hacking-sim mmo Gray Hack. Users should not attempt to use Weaver
@@ -54,9 +61,11 @@ Before first startup, you *will* need to add a port forwarding rule onto your lo
 Note - The default port 1222 for rshell services, but you can use another if that one is being used
 
 # Template Usage
-Rules for template usage:
+**Rules for template usage:**
 
-To run rshells, you *must* call **metaxploit.rshell_client("\*IP\*",\*P\*,"\*PN\*")** - \*IP\* \*P\* and \*PN\* are replaced when using the generate command with the IP, port and process name respectively.
+Note -  ***$** is used as the **metaxploit library object** in this example*
+
+To run rshells, you *must* call **$.rshell_client("\*IP\*",\*P\*,"\*PN\*")** - \*IP\* \*P\* and \*PN\* are replaced when using the generate command with the IP, port and process name respectively.
 
 To declare a file as a template, you *must* set the extension to '.wt' and place it inside of your Weaver/Templates folder!
 
