@@ -1,13 +1,15 @@
 # !THIS TOOL IS NOT UNDER ACTIVE DEVELOPMENT!
-This tool is no longer being updated and may not work on the most recent versions of greyhack (looking at you bash scripting update)
+This tool is not maintained and may not work on the most recent versions of greyhack.
+
+# A re-write is in progress to use the [GreyTILBE library](https://github.com/Jcp22034/GreyTILBE) (as I intended when I wrote the library)
 
 # Last tested on game version
 0.8.5108a - Released 03/03/2024 [Patch notes](https://steamdb.info/patchnotes/13625029/)
 
 
-# Weaver: a Tool for Turning Exploits into Stories
+# Weaver: a Tool for Turning Exploits into Stories - Big thanks to Nil for writing this sales pitch
 
-Weaver is an opensource tool made for the hacking-sim mmo Gray Hack. Users should not attempt to use Weaver
+Weaver is an opensource tool made for the hacking-sim mmo Grey Hack. Users should not attempt to use Weaver
 to circumvent real world network security systems. 
 
 As the simulated web of Grey Hack takes on new users and the world grows in social complexity, Ellipse OS
@@ -25,21 +27,22 @@ Snatch accounts, credentials, and data on your target's network movements with e
 These features are only the beginning; whether you clear the logs or brick the system when you're done,
 Weaver is the perfect tool to write your next chapter in social engineering.
 
-# Current Version - 1.4
+# Current Version - 1.4.1 (Woo, subversions)
 
 
 # Changes since last version
- - Added long description for 'decipher'
- - Added waiting before any deciphering, allowing printing to be done properly
- - Put brackets back around user_input so it functioned properly
- - Added support for using '.wt' when specifiying a template
- - Attempting to build an unbuildable/invalid script will now return an error (build and persist commands)
+ - Session selection ID validation checks for index instead of length
+ - Fixed typos
+ - Download command now checks for READ permissions on target file instead of WRITE
+ - If the process requested to kill is the first in the list, it will now be properly detected
+ - Fixed a crash that would occur when using the download command
 
 
 # Notes
  - Brick command cannot be run more than once on a session
 
 # TODO
+ - Re-write to use GreyTilbe
  - User suggestions!
 
 

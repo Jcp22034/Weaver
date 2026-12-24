@@ -1,11 +1,11 @@
-//Version 1.4
+//Version 1.4.1
 
 //Changes:
-//Added long description for 'decipher'
-//Added waiting before any deciphering, allowing printing to be done properly
-//Put brackets back around user_input so it functioned properly
-//Added support for using '.wt' when specifiying a template
-//Attempting to build an unbuildable/invalid script will now return an error (build and persist commands)
+//Session selection ID validation checks for index instead of length
+//Fixed typos
+//Download command now checks for READ permissions on target file instead of WRITE
+//If the process requested to kill is the first in the list, it will now be properly detected
+//Fixed a crash that would occur when using the download command
 
 //Notes:
 //Brick command cannot be run more than once on a session - You've already bricked the device
@@ -125,7 +125,7 @@ console = function(metaxploit,crypto,rshell_lib)
 	"ses": ["[-t]", "Show current session or open a terminal", "ses [Optional: -t]", "Show information about the currently selected session, or open a terminal"],
 	"steal": ["[-u,-b,-m,-d]","Steal from current ses","steal [-u AND OR -b AND OR -m] [Optional: -d]", "Steal data from the current session, -u = users, -b = bank, -m = mail, -d = decipher"],
 	"upload": ["[from,to]", "Upload a file", "upload <local/file/path> <remote/file/path>", "Upload a local file to the remote session"],
-	"download": ["[from]", "Download a file", "doanload <remote/file/path>", "Download a remote file to the loot folder on your server"],
+	"download": ["[from]", "Download a file", "download <remote/file/path>", "Download a remote file to the loot folder on your server"],
 	"brick": ["[N/A]", "Brick a sessions", "brick", "Completely bricks the targeted session"],
 	"persist": ["[-f]", "Add persistence to a session", "persist [-f (rshell_filled_template)]","Use the given filled out template file to add persistence to the targeted session"],
 	"procs": ["[N/A]", "Shows session's processes","procs","Show running processec on the selected session"],
@@ -211,7 +211,7 @@ console = function(metaxploit,crypto,rshell_lib)
 					for pr in procs
 						if pr.split(" ")[1] != "PID" then p.push(pr.split(" ")[1])
 					end for
-					if not p.indexOf(pid) then
+					if p.indexOf(pid) != null then
 						print "No process with id "+pid+" found"
 					else
 						cp = current_shell.host_computer.close_program(pid.to_int)
@@ -236,7 +236,7 @@ console = function(metaxploit,crypto,rshell_lib)
 						if f.len == 0 then
 							print "No sessions online!"
 						else
-							if f.len >= command.split(" ")[2].to_int then
+							if f.len - 1 >= command.split(" ")[2].to_int then
 								current_shell = f[command.split(" ")[2].to_int]
 								sid = command.split(" ")[2]
 								print "Session with ID '<b>"+command.split(" ")[2]+"</b>' selected!"
@@ -332,7 +332,7 @@ console = function(metaxploit,crypto,rshell_lib)
 							print "Unable to connect to specified device"
 						else
 							current_shell = tmp_s
-							sid = "Cutsom"
+							sid = "Custom"
 						end if
 					else
 						print "ssh unable to continue - No password given"
@@ -448,10 +448,10 @@ console = function(metaxploit,crypto,rshell_lib)
 					print "Too few arguments given"
 				else
 					if not current_shell.host_computer.File(command[1]) then
-						print "Unable to access file/folder on remote device at "+command[2]
+						print "Unable to access file/folder on remote device"
 					else
-						if not current_shell.host_computer.File(command[1]).has_permission("w") then
-							print "Unable to write file/folder on remote device at "+command[2]
+						if not current_shell.host_computer.File(command[1]).has_permission("r") then
+							print "Unable to read file/folder on remote device"
 						else
 							current_shell.scp(command[1], home_dir+"/Weaver/loot", get_shell)
 							print "Successfully downloaded "+command[1]
