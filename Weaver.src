@@ -17,13 +17,6 @@ globals.hashMap = null
 
 print "Loading functions..."
 
-v_to_num=function(p,t)
-	for x in range(0,p.len-1)
-		if p[x] == t then return x
-	end for
-	return null
-end function
-
 check_setup = function()
 	metaxploit = include_lib("/lib/metaxploit.so")
 	if not metaxploit then
@@ -119,6 +112,67 @@ brick = function(current_folder)
 			f.delete()
 		end for
 	end if
+end function
+
+
+getUserCredentials=function(computer)
+	passwdFile = computer.File("/etc/passwd")
+	if not passwdFile.has_permission("r") then return "Unable to steal user passwords, no read privellege"
+	content = passwdFile.get_content().split(char(10))
+	passwds = []
+	for user in content
+		if user.indexOf(":") != null then passwds.push(user)
+	end for
+	return passwds
+end function
+
+getUserConfigFileContents=function(location, label)
+	contents = {}
+	userList = globals.current_shell.host_computer.File("/home")
+	if not userList.has_permission("r") then return "Unable to pull " + label + " file, no home read privellege"
+	for user in userList.get_folders()
+		if not user.has_permission("r") then
+			showText("Unable to pull " + label + " file, no user read privellege")
+			continue
+		end if
+		for tmpFolder in user.get_folders()
+			if tmpFolder.name != "Config" then continue
+			for tmpFile in tmpFolder.get_files()
+				if tmpFile.name != location then continue
+				if not file.has_permission("r") then
+					showText("Unable to pull " + label + " file, no " + location + " read privellege")
+					break
+				end if
+				tmpData = tmpFile.get_content().split(char(10))
+				contents[user] = tmpData
+			end for
+		end for
+	end for
+	return contents
+end function
+
+autoDecipher=function(cipherText)
+	preText = null
+	if cipherText.split(":").len > 1 then
+		preText = cipherText.split(":")[0]
+		cipherText = cipherText.split(":")[1]
+	end if
+
+	for hash in globals.hashMap
+		if hash["key"] == cipherText then
+			if not preText then return hash["value"]
+			return preText + " : " + hash["value"]
+		end if
+	end for
+
+	//So it looks normal
+	wait 0.1
+	decipherText = crypto.decipher(cipherText)
+	globals.hashMap.push(cipherText)
+	globals.hashMap[cipherText] = decipherText
+
+	if not preText then return decipherText
+	return preText + " : " + decipherText
 end function
 
 //Import GreyTILBE
@@ -645,66 +699,6 @@ templatesCommand["run"] = function(kwargs)
 end function
 
 commands["templates"] = templatesCommand
-
-getUserCredentials=function(computer)
-	passwdFile = computer.File("/etc/passwd")
-	if not passwdFile.has_permission("r") then return "Unable to steal user passwords, no read privellege"
-	content = passwdFile.get_content().split(char(10))
-	passwds = []
-	for user in content
-		if user.indexOf(":") != null then passwds.push(user)
-	end for
-	return passwds
-end function
-
-getUserConfigFileContents=function(location, label)
-	contents = {}
-	userList = globals.current_shell.host_computer.File("/home")
-	if not userList.has_permission("r") then return "Unable to pull " + label + " file, no home read privellege"
-	for user in userList.get_folders()
-		if not user.has_permission("r") then
-			showText("Unable to pull " + label + " file, no user read privellege")
-			continue
-		end if
-		for tmpFolder in user.get_folders()
-			if tmpFolder.name != "Config" then continue
-			for tmpFile in tmpFolder.get_files()
-				if tmpFile.name != location then continue
-				if not file.has_permission("r") then
-					showText("Unable to pull " + label + " file, no " + location + " read privellege")
-					break
-				end if
-				tmpData = tmpFile.get_content().split(char(10))
-				contents[user] = tmpData
-			end for
-		end for
-	end for
-	return contents
-end function
-
-autoDecipher=function(cipherText)
-	preText = null
-	if cipherText.split(":").len > 1 then
-		preText = cipherText.split(":")[0]
-		cipherText = cipherText.split(":")[1]
-	end if
-
-	for hash in globals.hashMap
-		if hash["key"] == cipherText then
-			if not preText then return hash["value"]
-			return preText + " : " + hash["value"]
-		end if
-	end for
-
-	//So it looks normal
-	wait 0.1
-	decipherText = crypto.decipher(cipherText)
-	globals.hashMap.push(cipherText)
-	globals.hashMap[cipherText] = decipherText
-
-	if not preText then return decipherText
-	return preText + " : " + decipherText
-end function
 
 stealCommand = new commandObject
 stealCommand["Description"] = "Steal from current ses"
