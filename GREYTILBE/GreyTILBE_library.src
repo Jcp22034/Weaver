@@ -1,0 +1,563 @@
+// GreyTILBE version 1.1.0
+// Written by Jcp22034
+// Jcp22034/GreyTILBE
+
+smartClear=function()
+    if time > globals._lastClear + 0.12 then
+        clear_screen
+        globals._lastClear = time
+    else
+        print(char(10)*75)
+    end if
+end function
+
+showText=function(text)
+    globals.terminalData = [terminalData, text].join(char(10))
+    print(text)
+end function
+
+smartInput=function(history, prefix)
+    """
+    Commands format: 
+    Name : {
+    'Description': desc,
+    'Args': {pName:
+        {'Description': pDesc, 'Type': string, 'Default': val}
+        },
+    'Parameters': {aName:
+        {'Description': aDesc, 'Default': bool}
+        },
+    'Aliases': [aliases],
+    'run': function(**kwargs)
+    }
+    """
+    entry = ""
+    runCommand = false
+    inpHistory = []
+    hCount = 0
+    suggestions = []
+    kPressed = {"Backspace": false, "Tab": false, "Up": false, "Down": false}
+    defaultValues = {"int": "5", "string": "boo", "float": "1.5", "bool": "1"}
+    // While not "enter"/submit
+    while true
+        smartClear()
+        // Grab input & show needed data
+        if terminalData then
+            inp = user_input([terminalData, [prefix, entry].join("")].join(char(10)), false, true)
+        else
+            inp = user_input([prefix, entry].join(""), false, true)
+        end if
+        // If the user "Enters"
+        if not inp then break
+        // If the user presses shift, alt or arrows, continue
+        if ["LeftShift", "RightShift", "LeftAlt", "RightAlt", "LeftArrow", "RightArrow"].indexOf(inp) != null then continue
+        // If the user backspaces
+        if inp == "Backspace" then
+            if kPressed["Backspace"] then
+                kPressed["Backspace"] = false
+            else
+                kPressed["Backspace"] = true
+                if len(inpHistory) != 0 then
+                    // Remove the last non-Backspace input from history, and add backspace to history
+                    lastInpIndex = false
+                    inpHistory.reverse()
+                    x = 0
+                    for i in inpHistory
+                        if i != "Backspace" then
+                            lastInpIndex = x
+                            break
+                        end if
+                        x = x + 1
+                    end for
+                    if lastInpIndex != false then inpHistory.remove(lastInpIndex)
+                    inpHistory.reverse()
+                    inpHistory.push("Backspace")
+                end if
+                if len(entry) != 0 then entry = entry[:-1]
+            end if
+        // If the user presses tab
+        else if inp == "Tab" then
+            if kPressed["Tab"] then
+                kPressed["Tab"] = false
+            else
+                kPressed["Tab"] = true
+                inpHistory.push("Tab")
+            end if
+        // If the user doesn't press control (CRTL + C shouldnt edit the input)
+        else if ["LeftControl", "RightControl"].indexOf(inp) == null then
+            inpHistory.push(inp)
+            // If the up arrow is pressed
+            if inp == "UpArrow" then
+                if kPressed["Up"] then
+                    kPressed["Up"] = false
+                else
+                    kPressed["Up"] = true
+                    if not hCount - 1 < (- len(history)) then
+                        hCount = hCount - 1
+                        entry = history[hCount]
+                    end if
+                end if
+            // If the down arrow is pressed
+            else if inp == "DownArrow" then
+                if kPressed["Down"] then
+                    kPressed["Down"] = false
+                else
+                    kPressed["Down"] = true
+                    if not hCount + 1 > 0 then
+                        hCount = hCount + 1
+                        entry = history[hCount]
+                    else
+                        hCount = 0
+                        entry = ""
+                    end if
+                end if
+            else
+                entry = [entry, inp].join("")
+            end if
+        else
+            continue
+        end if
+        // If the last key pressed deleted all entry then continue
+        if len(entry) == 0 then continue
+        // If tab was pressed twice, show possible suggestions
+        if len(inpHistory) > 3 and inpHistory[-2:] == ["Tab", "Tab"] and suggestions and not kPressed["Tab"] then
+            globals.terminalData = [terminalData, [prefix, entry].join("")].join(char(10))
+            showText("Possible suggestions:")
+            for x in sort(suggestions)
+                showText(x)
+            end for
+        // If tab was pressed once, use the only available suggestion (if there is only one, or if all suggestions have the same next characters/)
+        else if inpHistory[-1] == "Tab" then
+            //Add suggestions
+            suggestions = []
+            // If we are typing a command, suggest commands that match the current entry
+            if entry.indexOf(" ") == null then
+                for command in commands.indexes()
+                    if command[:len(entry)] == entry then suggestions.push(command)
+                    // Might not want aliases showing up as command suggestions
+                    for alias in commands[command]["Aliases"]
+                        if alias[:len(entry)] == entry then
+                            suggestions.push(alias)
+                        end if
+                    end for
+                end for
+            else
+                // If we are typing an argument or parameters, suggest something that matches the current entry
+                cmd = false
+                for command in commands.indexes()
+                    if cmd then break
+                    if entry.split(" ")[0] == command then
+                        cmd = command
+                    else
+                        for alias in commands[command]["Aliases"]
+                            if entry.split(" ")[0] == alias then
+                                cmd = command
+                                break
+                            end if
+                        end for
+                    end if
+                end for
+                if not cmd then continue
+                for parameter in commands[cmd]["Parameters"].indexes()
+                    if parameter[:len(entry.split(" ")[-1])] == entry.split(" ")[-1] then
+                        suggestions.push(parameter)
+                    end if
+                end for
+                for argument in commands[cmd]["Args"].indexes()
+                    // If the current entry is an argument without an equal sign, suggest the argument with no value
+                    if argument[:len(entry.split(" ")[-1])] == entry.split(" ")[-1] then suggestions.push(argument+"=")
+                end for
+            end if
+            // Add suggestions
+            //user_input("Possible suggestions:" + char(10) + suggestions.join(char(10)) + char(10) + "Press any key to continue")
+            if not kPressed["Tab"] and len(suggestions) > 0 then
+                if len(suggestions) == 1 then
+                    //Add the only suggestion
+                    if not entry.indexOf(" ") then
+                        entry = entry.split(" ")[:-1].join(" ") + suggestions[0]
+                    else
+                        entry = entry.split(" ")[:-1].join(" ") + " " + suggestions[0]
+                    end if
+                else
+                    //Match suggestions based on how many characters they have which are the same
+                    shortestSameLength = 0
+                    stop = false
+                    for ind in range(0, len(suggestions[0])-1)
+                        character = suggestions[0][ind]
+                        for x in range(0, len(suggestions)-1)
+                            if x == 0 then continue
+                            // If the next character is different or the suggestion is shorter, stop
+                            if len(suggestions[x]) <= ind or character != suggestions[x][ind] then
+                                stop = true
+                                break
+                            end if
+                        end for
+                        if stop then
+                            // If stopped, shortestSameLength will be the last character index
+                            shortestSameLength = ind-1
+                            break
+                        end if
+                    end for
+                    // If all suggestions have the same length, shortestSameLength will be the whole text
+                    if not stop then shortestSameLength = len(suggestions[0]) - 1
+                    // Add the shortest matching text
+                    if shortestSameLength > 0 then
+                        if not entry.indexOf(" ") then
+                            entry = entry.split(" ")[:-1].join(" ") + suggestions[0][:shortestSameLength+1]
+                        else
+                            entry = entry.split(" ")[:-1].join(" ") + " " + suggestions[0][:shortestSameLength+1]
+                        end if
+                    end if
+                end if
+            end if
+        end if
+    end while
+    if entry then
+        // Add the input to the history (max len 15)
+        if len(history) == 15 then history = history[1:]
+        history.push(entry)
+    end if
+    if terminalData then
+        globals.terminalData = [terminalData, [prefix, entry].join("")].join(char(10))
+    else
+        globals.terminalData = [prefix, entry].join("")
+    end if
+    if commands.hasIndex(entry.split(" ")[0]) then
+        runCommand = entry.split(" ")[0]
+    else
+        for cmd in commands.indexes()
+            if runCommand then break
+            for alias in commands[cmd]["Aliases"]
+                if alias == entry.split(" ")[0] then
+                    runCommand = cmd
+                    break
+                end if
+            end for
+        end for
+        if not runCommand then runCommand = entry.split(" ")[0]
+    end if
+    return [runCommand, history]
+end function
+
+tokenise=function(query)
+    tokens = []
+    token = ""
+    quote = ""
+    escaped = false
+    tokenStarted = false
+    i = 0
+
+    while i < query.len
+        c = query[i]
+
+        if escaped then
+            token = token + c
+            escaped = false
+            tokenStarted = true
+        else if c == char(92) then
+            escaped = true
+            tokenStarted = true
+        else if quote != "" then
+            if c == quote then
+                quote = ""
+            else
+                token = token + c
+            end if
+            tokenStarted = true
+        else if c == char(34) or c == char(39) then
+            quote = c
+            tokenStarted = true
+        else if c == " " or c == char(9) then
+            if tokenStarted then
+                tokens.push(token)
+                token = ""
+                tokenStarted = false
+            end if
+        else
+            token = token + c
+            tokenStarted = true
+        end if
+
+        i = i + 1
+    end while
+
+    if quote != "" then return null
+    if escaped then token = token + char(92)
+    if tokenStarted then tokens.push(token)
+
+    return tokens
+end function
+
+parseArguments=function(entry)
+    """
+    Parse the arguments for a command
+    
+    Args:
+        entry (str): Command to parse arguments for
+    
+    Returns:
+        dict: Dictionary of arguments for the command
+
+    """
+    //Tokenise to filter out empty strings/whitespace
+    //Also allow for string vars to have a space
+    parse = tokenise(entry)
+
+    command = parse[0]
+    arguments = {}
+    affectedParams = []
+    // If the command exists, and there are arguments/parameters
+    if commands.hasIndex(command) and len(parse) > 1 then
+        for parsed in range(1, len(parse) - 1)
+            // If the parsed object matches the format of an argument
+            if parse[parsed].indexOf("=") != null then
+                argParse = parse[parsed].split("=")
+                //If we have an = without an argument, this will break
+                if argParse.len > 2 then argParse = [argParse[0], argParse[1:].join("=")]
+                aName = argParse[0]
+                if not commands[command]["Args"].hasIndex(aName) then return "Error: Argument '"+aName+"' does not exist"
+                if len(argParse) == 1 then argParse.push(commands[command]["Args"][aName]["Default"])
+                if not argParse[1] then return "Error: Argument '"+aName+"' requires a value"
+                aType = commands[command]["Args"][aName]["Type"]
+                if aType == "int" or aType == "float" then aType = "number"
+                varValue = null
+                if argParse[1][0] == "#" and commands[command]["Args"][aName]["SupportsEnvVars"] then
+                    if not tempVars.hasIndex(argParse[1]) then return "Error: Temporary variable '"+argParse[1]+"' does not exist"
+                    varValue = tempVars[argParse[1]]
+                else if argParse[1][0] == "$" and commands[command]["Args"][aName]["SupportsEnvVars"] then
+                    if not envVars.hasIndex(argParse[1]) then return "Error: Environment variable '"+argParse[1]+"' does not exist"
+                    varValue = envVars[argParse[1]] 
+                end if
+                if varValue == null then
+                    if aType == "string" then
+                        aVal = argParse[1]
+                    else if aType == "number" then
+                        aVal = argParse[1].val
+                        if typeof(aVal) == "string" then return "Error: Argument '"+aName+"' must be a number"
+                    else if aType == "bool" then
+                        if argParse[1] == "1" then aVal = true else aVal = false
+                    else
+                        return "Error: Argument '"+aName+"' must be given as a temporary variable"
+                    end if
+                else
+                    if typeof(varValue) != aType then return "Error: Argument '"+aName+"' must be of type '"+aType+"', currently '"+typeof(varValue)+"'"
+                    aVal = varValue
+                end if
+                arguments[aName] = aVal
+            else
+                // If the parsed object matches the format of a parameter
+                parameter = parse[parsed]
+                if not commands[command]["Parameters"].hasIndex(parameter) then return "Error: Parameter '"+parameter+"' does not exist"
+                arguments[parameter] = true
+                affectedParams.push(parameter)
+            end if
+        end for
+    end if
+    // If there are no parameters given, set default values
+    for param in commands[command]["Parameters"].indexes()
+        if affectedParams.indexOf(param) == null then arguments[param] = commands[command]["Parameters"][param]["Default"]
+    end for
+    // If there are no arguments given, set default values - might not be wanted
+    for arg in commands[command]["Args"].indexes()
+        if not arguments.hasIndex(arg) then arguments[arg] = commands[command]["Args"][arg]["Default"]
+    end for
+    return arguments
+end function
+
+
+parseAssignment=function(toParse)
+    """
+    Detects variable assignments in a string, returns detected strings & variables.
+
+    Args:
+        toParse (str): String to detect variable assignments in
+    
+    Returns:
+        list: List of detected strings & variables
+
+    """
+    detectAssignments = toParse.split(" >> ")
+    if len(detectAssignments) == 1 then detectAssignments = toParse.split(">>")
+    if len(detectAssignments) > 2 then return "Error: Assignment must have exactly one variable"
+    return detectAssignments
+end function
+
+sortEnvVars=function()
+    """
+    Sorts environment variables by length.
+    
+    Args:
+        None
+    
+    Returns:
+        dict: Sorted dictionary of environment variables
+
+    """
+    sortingEnvVars = {}
+    for envVar in envVars.indexes()
+        lenOfEnvVar = len(envVar)
+        if not sortingEnvVars.hasIndex(lenOfEnvVar) then sortingEnvVars[lenOfEnvVar] = []
+        sortingEnvVars[lenOfEnvVar].push(envVar)
+    end for
+    sortedKeys = sortingEnvVars.indexes().sort()
+    sortedKeys.reverse()
+    sortedEnvVars = {}
+    for key in sortedKeys
+        for envVar in sortingEnvVars[key]
+            sortedEnvVars[envVar] = envVars[envVar]
+        end for
+    end for
+    return sortedEnvVars
+end function
+
+
+loadEnvironmentVariables=function(local_path)
+    """
+    Loads environment variables from a file.
+
+    Args:
+        local_path (str): Path to load environment variables from
+    
+    Returns:
+        dict: Dictionary of environment variables, error string on failure
+
+    """
+    envVars = {}
+    file = hC.File(local_path)
+    if not file.has_permission("r") then return "Error: Unable to read environment variables file"
+    for line in file.get_content().split(char(10))
+        if line != "" then
+            envVars[line.split(">>")[0]] = line.split(">>")[1]
+        end if
+    end for
+    return envVars
+end function
+
+
+saveEnvironmentVariables=function(local_path)
+    """
+    Saves environment variables to a file.
+
+    Args:
+        local_path (str): Path to save environment variables to
+    
+    Returns:
+        int: 0 on success, error string on failure
+
+    """
+    file = hC.File(local_path)
+    if not file.has_permission("w") then return "Error: Unable to write environment variables file"
+    envString = ""
+    for envVar in envVars.indexes()
+        envString = envString + envVar + ">>" + envVars[envVar] + char(10)
+    end for
+    sR = file.set_content(envString)
+    if sR != 1 then return "Error: Unable to write aliases file"+sR
+    return 0
+end function
+
+
+loadAliases=function(local_path)
+    """
+    Loads aliases from a file.
+
+    Args:
+        local_path (str): Path to load aliases from
+    
+    Returns:
+        None: None or error string on failure
+
+    """
+    file = hC.File(local_path)
+    if not file.has_permission("r") then return "Error: Unable to read aliases file"
+    for line in file.get_content().split(char(10))
+        if line != "" then
+            cmd = line.split(">>")[0]
+            aliases = line.split(">>")[1].split(",")
+            for command in commands.indexes()
+                if command == cmd then
+                    for alias in aliases
+                        if commands[command]["Aliases"].indexOf(alias) == null then globals.commands[command]["Aliases"].push(alias)
+                    end for
+                    break
+                end if
+            end for
+        end if
+    end for
+end function
+
+
+saveAliases=function(local_path)
+    """
+    Saves aliases to a file.
+
+    Args:
+        local_path (str): Path to save aliases to
+    
+    Returns:
+        int: 0 on success, error string on failure
+
+    """
+    file = hC.File(local_path)
+    if not file.has_permission("w") then return "Error: Unable to write aliases file"
+    aliasString = ""
+    for command in commands.indexes()
+        if len(commands[command]["Aliases"]) > 0 then aliasString = aliasString + command + ">>" + commands[command]["Aliases"].join(",") + char(10)
+    end for
+    sR = file.set_content(aliasString)
+    if sR != 1 then return "Error: Unable to write aliases file"+sR
+    return 0
+end function
+
+
+init=function(init_folder)
+    globals._lastClear = -1
+    print "Initializing..."
+    if not hC.File(init_folder+"/.env") then
+        print "Creating environment variables file at location <b>"+init_folder+"/.env</b>..."
+        r = hC.touch(init_folder, ".env")
+        if r != 1 then exit("Unable to create environment variables file at location <b>"+init_folder+"/.env</b>!")
+    end if
+    print "Loading environment variables..."
+    if typeof(loadEnvironmentVariables(init_folder+"/.env")) != "map" then exit "Unable to load environment variables file at location <b>"+init_folder+"/.env</b>!"
+    envVars = loadEnvironmentVariables(init_folder+"/.env")
+    // Add default environment variables
+    envVars["@@"] = home_dir
+    envVars["$_current_path"] = current_path
+    if not hC.File(init_folder+"/.aliases") then
+        print "Creating aliases file at location <b>"+init_folder+"/.aliases</b>..."
+        r = hC.touch(init_folder, ".aliases")
+        if r != 1 then exit("Unable to create aliases file at location <b>"+init_folder+"/.aliases</b>!")
+    end if
+    print "Loading aliases..."
+    if loadAliases(init_folder+"/.aliases") then exit "Unable to load aliases file at location <b>"+init_folder+"/.aliases</b>!"
+    return envVars
+end function
+
+sortCommands=function(commands)
+    """
+    Sorts commands alphabetically.
+
+    Args:
+        commands (map): Commands to sort
+    
+    Returns:
+        map: Sorted commands
+
+    """
+    sortedKeys = commands.indexes().sort()
+    sortedCommands = {}
+    for key in sortedKeys
+        sortedCommands[key] = commands[key]
+    end for
+    return sortedCommands
+end function
+
+commandObject = {"Description":"",
+    "Args": {},
+    "Parameters": {},
+    "Aliases": [],
+    "help": "",
+    "run": ""}
+
+commands = {}

@@ -1,14 +1,19 @@
-//Version 1.4.1
+//Version 1.5
+globals.current_version = "1.5"
 
 //Changes:
-//Session selection ID validation checks for index instead of length
-//Fixed typos
-//Download command now checks for READ permissions on target file instead of WRITE
-//If the process requested to kill is the first in the list, it will now be properly detected
-//Fixed a crash that would occur when using the download command
+//Re-written to use GreyTILBE
 
 //Notes:
 //Brick command cannot be run more than once on a session - You've already bricked the device
+
+// global vars
+
+globals.current_shell = null
+globals.sid = null
+globals.streamer_mode = false
+globals.hc = get_shell.host_computer
+globals.hashMap = null
 
 print "Loading functions..."
 
@@ -44,8 +49,8 @@ check_setup = function()
 			exit "Unable to find rshell lib!"
 		end if
 	end if
-	hc = get_shell.host_computer
-	ports = hc.get_ports
+	globals.hc = get_shell.host_computer
+	ports = globals.hc.get_ports
 	installed = false
 	for port in ports
 		if port.port_number == 1222 and not port.is_closed then installed = true
@@ -66,15 +71,14 @@ check_setup = function()
 			user_input("Setup is complete, run 'Browser.exe "+p.local_ip+":8080' to add a port forwarding rule to local port 1222 if you haven't already, you will need to use another port on your router as 1222 is already being used!")
 		end if
 	end if
-	if not hc.File(home_dir+"/Weaver") then hc.create_folder(home_dir,"Weaver")
-	if not hc.File(home_dir+"/Weaver/templates") then
+	if not globals.hc.File(home_dir+"/Weaver") then globals.hc.create_folder(home_dir,"Weaver")
+	if not globals.hc.File(home_dir+"/Weaver/templates") then
 		print "No templates were found, you'll be unable to generate rshells unless you add some!"
-		hc.create_folder(home_dir+"/Weaver","templates")
+		globals.hc.create_folder(home_dir+"/Weaver","templates")
 	end if
-	if not hc.File(home_dir+"/Weaver/output") then hc.create_folder(home_dir+"/Weaver","output")
-	if not hc.File(home_dir+"/Weaver/hashes") then hc.touch(home_dir+"/Weaver","hashes")
-	if not hc.File(home_dir+"/Weaver/loot") then hc.create_folder(home_dir+"/Weaver","loot")
-	//if not get_shell.host_computer.File(home_dir+"/Weaver/plugins") then get_shell.host_computer.create_folder(home_dir+"/Weaver","plugins") Unusable as import_code doesnt support this
+	if not globals.hc.File(home_dir+"/Weaver/output") then globals.hc.create_folder(home_dir+"/Weaver","output")
+	if not globals.hc.File(home_dir+"/Weaver/hashes") then globals.hc.touch(home_dir+"/Weaver","hashes")
+	if not globals.hc.File(home_dir+"/Weaver/loot") then globals.hc.create_folder(home_dir+"/Weaver","loot")
 	user_input("Hit enter to continue...")
 	console(metaxploit,crypto,rshell_lib)
 end function
@@ -117,740 +121,845 @@ brick = function(current_folder)
 	end if
 end function
 
+//Import GreyTILBE
+import_code("GREYTILBE/GreyTILBE_library")
+
+//Also import default commands
+import_code("GREYTILBE/GreyTILBE_defaultCommands")
+
+hashesCommand = new commandObject
+hashesCommand["Description"] = "Show number of hashes in the database"
+hashesCommand["ExpectedResponses"] = {"number": [0]}
+hashesCommand["help"] = function()
+helpString = "Count all hashes in the hash database
+
+Parameters:
+	None
+
+Arguments:
+	None
+
+Usage: hashes
+"
+return helpString
+end function
+hashesCommand["run"] = function(kwargs)
+	showText([globals.hashMap.len + " hashes loaded!"].join(char(10)))
+	return 0
+end function
+
+commands["hashes"] = hashesCommand
+
+streamerCommand = new commandObject
+streamerCommand["Description"] = "Enable streamer mode"
+streamerCommand["ExpectedResponses"] = {"number": [0]}
+streamerCommand["help"] = function()
+helpString = "Enable streamer mode to hide private info
+
+Parameters:
+	None
+
+Arguments:
+	None
+
+Usage: streamer
+"
+return helpString
+end function
+streamerCommand["run"] = function(kwargs)
+	if globals.streamer_mode then
+		globals.streamer_mode = false
+		showText("Streamer mode disabled")
+	else
+		globals.streamer_mode = true
+		showText("Streamer mode enabled")
+	end if
+	return 0
+end function
+
+commands["streamer"] = streamerCommand
+
+killCommand = new commandObject
+killCommand["Description"] = "Kill the specified process"
+killCommand["Args"] = {
+	"id": {"Description": "The ID of the process to kill", "Type": "number", "Default":"-1", "SupportsEnvVars": true}
+}
+killCommand["ExpectedResponses"] = {"number": [0]}
+killCommand["help"] = function()
+helpString = "Kill the specified process on the current shell
+
+Parameters:
+	None
+
+Arguments:
+	id - The ID of the process to kill
+
+Usage: kill [id]
+"
+return helpString
+end function
+killCommand["run"] = function(kwargs)
+	if kwargs["id"] == -1 then return "No process id specified"
+	if not globals.current_shell then return "No session currently selected"
+
+	pid = str(kwargs["id"])
+	procs = globals.current_shell.host_computer.show_procs.split(char(10))
+	pIDs = []
+	for pr in procs
+		if pr.split(" ")[1] != "PID" then pIDs.push(pr.split(" ")[1])
+	end for
+	if pIDs.indexOf(pid) == null then return "No process with id "+pid+" found"
+	cp = current_shell.host_computer.close_program(kwargs["id"])
+	if typeof(cp) == "string" then return cp
+	showText("Process killed successfully")
+	return 0
+end function
+
+commands["kill"] = killCommand
+
+
+sessionsCommand = new commandObject
+sessionsCommand["Description"] = "List all sessions"
+sessionsCommand["Args"] = {
+	"id": {"Description": "The ID of the session to interact with", "Type": "number", "Default":-1, "SupportsEnvVars": true}
+}
+sessionsCommand["Parameters"] = {
+	"-i": {"Description": "Interact with a session", "Default": false},
+	"-d": {"Description": "Stop interacting with a session", "Default": false}
+}
+sessionsCommand["ExpectedResponses"] = {"number": [0]}
+sessionsCommand["help"] = function()
+helpString = "List all available rshell sessions, interact with one, or stop an interaction
+
+Parameters:
+	-i - Interact with a session
+	-d - Stop interacting with a session
+
+Arguments:
+	id - The ID of the session to interact with (optional)
+
+Usage: sessions [-i|-d] [id=]
+"
+return helpString
+end function
+sessionsCommand["run"] = function(kwargs)
+	paramCount = sum([kwargs["-i"], kwargs["-d"]])
+	if paramCount > 1 then return "Error: Expected 0 or 1 parameter, found "+str(paramCount)
+	found = metaxploit.rshell_server
+	if typeof(found) == "string" then return "Error: "+f+char(10)+"Make sure to port forward your rshell server!"
+	if found.len == 0 then
+		if paramCount == 0 then
+			showText("No sessions online!")
+			return 0
+		else
+			return "No sessions online!"
+		end if
+	end if
+	if kwargs["-i"] and kwargs["id"] == -1 then return "No session specified!"
+	if kwargs["-i"] then
+		if kwargs["id"] >= f.len then return "No session with that ID found!"
+		globals.current_shell = f[kwargs["id"]]
+		globals.sid = str(kwargs["id"])
+		showText("Session with ID '<b>"+globals.sid+"</b>' selected!")
+		return 0
+	else if kwargs["-d"] then
+		if not globals.current_shell then return "No session currently selected"
+		showText("Disabling interaction with current session")
+		globals.current_shell = null
+		globals.sid = null
+		return 0
+	end if
+	s = ""
+	if found.len > 1 then s = "s"
+	showText(found.len + " session"+s+" connected!")
+	shownPublic = true
+	if globals.streamer_mode then shownPublic = "Streamer mode"
+	globals.terminal_data = terminal_data + char(10)
+	for i in range(0, found.len - 1)
+		if shownPublic != "Streamer mode" then shownPublic = found[i].host_computer.public_ip
+		showText(["<b>Session (" + (i) + ")</b>", "Public IP: " + 
+		shownPublic, "Local IP: " + 
+		found[i].host_computer.local_ip].join(char(10)))
+	end for
+	return 0
+end function
+
+commands["sessions"] = sessionsCommand
+
+sesCommand = new commandObject
+sesCommand["Description"] = "Show current session or open a terminal"
+sesCommand["Args"] = {}
+sesCommand["Parameters"] = {
+	"-t": {"Description": "Open a terminal on the active session", "Default": false}
+}
+sesCommand["ExpectedResponses"] = {"number": [0]}
+sesCommand["help"] = function()
+helpString = "Show information about the currently selected session, or open a terminal
+
+Parameters:
+	-t - Open a terminal on the active session
+
+Arguments:
+	None
+
+Usage: ses [-t]
+"
+return helpString
+end function
+sesCommand["run"] = function(kwargs)
+	if not globals.current_shell then return "No session currently selected"
+	if kwargs["-t"] then
+		smartClear()
+		print ["Opening terminal to session <b>("+str(globals.sid)+")</b>!", ("v" * 10)].join(char(10))+char(10)
+		globals.current_shell.start_terminal
+		//This will never return, so cannot be added to globals
+		return 0
+	end if
+	publicIP = globals.current_shell.host_computer.public_ip
+	if globals.streamer_mode then publicIP = "Streamer mode"
+	showText("")
+	showText(["<b>Session (" + (globals.sid) + ")</b>", "Public IP: " + 
+	publicIP, "Local IP: " + 
+	globals.current_shell.host_computer.local_ip].join(char(10)))
+	return 0
+end function
+
+commands["ses"] = sesCommand
+
+clearlogsCommand = new commandObject
+clearlogsCommand["Description"] = "Clear a session's logs"
+clearlogsCommand["Args"] = {}
+clearlogsCommand["Parameters"] = {}
+clearlogsCommand["ExpectedResponses"] = {"number": [0]}
+clearlogsCommand["help"] = function()
+helpString = "Clear the current session's logs
+
+Parameters:
+	None
+
+Arguments:
+	None
+
+Usage: clearlogs
+"
+return helpString
+end function
+clearlogsCommand["run"] = function(kwargs)
+	if not globals.current_shell then return "No session currently selected"
+	logs = globals.current_shell.host_computer.File("/var/system.log")
+	if not logs.has_permission("w") then return "clearlogs is unable to continue - unable to re-write logs"
+	logs.set_content("Weaver was here")
+	showText("Set logs content")
+	return 0
+end function
+
+commands["clearlogs"] = clearlogsCommand
+
+sshCommand = new commandObject
+sshCommand["Description"] = "Create a session via shell"
+sshCommand["Args"] = {
+	"-ip": {"Description": "The IP address to connect to", "Type": "string", "Default": "0", "SupportsEnvVars": true},
+	"-u": {"Description": "The username to use", "Type": "string", "Default":"-1", "SupportsEnvVars":true},
+	"-pw": {"Description": "The password to use", "Type": "string", "Default":"-1", "SupportsEnvVars":true},
+	"-p": {"Description": "The port to connect to", "Type": "number", "Default":22, "SupportsEnvVars":true}
+}
+sshCommand["Parameters"] = {}
+sshCommand["ExpectedResponses"] = {"number": [0]}
+sshCommand["help"] = function()
+helpString = "Open a session via ssh to select as a session
+
+Parameters:
+	None
+
+Arguments:
+	-ip - The IP address to connect to
+	-u - The username to use
+	-pw - The password to use
+	-p - The port to use (optional)
+
+Usage: ssh [-ip=] [-u=] [-pw=] [-p=]
+"
+return helpString
+end function
+sshCommand["run"] = function(kwargs)
+	argCount = sum([kwargs["-ip"] != "0", kwargs["-u"] != "-1", kwargs["-pw"] != "-1"])
+	if argCount < 3 then return "ssh unable to continue - Not all required arguments were given"
+	tmp_shell = get_shell.connect_service(kwargs["-ip"], kwargs["-p"], kwargs["-u"], kwargs["-pw"])
+	if typeof(tmp_shell) != "shell" then return "Unable to connect to specified device"
+	showText("Shell connected")
+	globals.current_shell = tmp_shell
+	globals.sid = "Custom"
+	return 0
+end function
+
+commands["ssh"] = sshCommand
+
+brickCommand = new commandObject
+brickCommand["Description"] = "Bricks a session"
+brickCommand["Args"] = {}
+brickCommand["Parameters"] = {}
+brickCommand["ExpectedResponses"] = {"number": [0]}
+brickCommand["help"] = function()
+helpString = "Completely bricks the targeted session
+
+Parameters:
+	None
+
+Arguments:
+	None
+
+Usage: brick
+"
+return helpString
+end function
+brickCommand["run"] = function(kwargs)
+	if not globals.current_shell then return "No session currently selected"
+	showText("Attempting to brick current session...")
+	for folderName in ["/bin", "/usr/bin", "/lib", "/boot", "/"]
+		showText("Deleting " + folderName + " folder")
+		brick(globals.current_shell.host_computer.File(folderName))
+	end for
+	procs = globals.current_shell.host_computer.show_procs.split(char(10))
+	pIDs = []
+	for pr in procs
+		if pr.split(" ")[1] != "PID" then pIDs.push(pr.split(" ")[1])
+	end for
+	showText("Killing all possible processes")
+	for proc in pIDs
+		cp = globals.current_shell.host_computer.close_program(proc.to_int)
+		if not cp then showText("Unable to kill process with id "+proc)
+	end for
+	showText("Finished brick attempt")
+	return 0
+end function
+
+commands["brick"] = brickCommand
+
+persistCommand = new commandObject
+persistCommand["Description"] = "Add persistence to a session"
+persistCommand["Args"] = {
+	"-f": {"Description": "The pre-filled rshell template file location", "Type": "string", "Default": "0", "SupportsEnvVars": true}
+}
+persistCommand["Parameters"] = {}
+persistCommand["ExpectedResponses"] = {"number": [0]}
+persistCommand["help"] = function()
+helpString = "Use the given filled out template file to add persistence to the targeted session
+
+Parameters:
+	None
+
+Arguments:
+	-f - The pre-filled rshell template file location
+
+Usage: persist [-f=]
+"
+return helpString
+end function
+persistCommand["run"] = function(kwargs)
+	if not globals.current_shell then return "No session currently selected"
+	if kwargs["-f"] == "0" then return "persist is unable to continue - no file specified"
+	persistFile = globals.hc.File(kwargs["-f"])
+	if not persistFile then return "persist is unable to continue - unable to find specified file"
+	if not persistFile.has_permission("r") then return "persist is unable to continue - unable to read specified file"
+	showText("Copying local file...")
+	fileContent = persistFile.get_content()
+	rsUsers = globals.current_shell.host_computer.File("/home").get_folders
+	rsUsers = rsUsers[-1].path
+	globals.current_shell.host_computer.touch(rsUsers,"t.src")
+	rsFile = globals.current_shell.host_computer.File(rsUsers+"/t.src")
+	rsFile.set_content(fileContent)
+	if not globals.current_shell.host_computer.File("/etc/init.d") then globals.current_shell.host_computer.create_folder("/etc","init.d")
+	showText("Building file...")
+	file = globals.current_shell.build(rsUsers+"/t.src","/etc/init.d")
+	rsFile.delete()
+	if file != "" then
+		return "Unable to build file, stopping... Error: "+file
+	end if
+	showText("Renaming file...")
+	rsFile = globals.current_shell.host_computer.File("/etc/init.d/t")
+	showText(rsFile)
+	rsFile.copy("/etc/init.d",".t")
+	rsFile.delete()
+	showText("Sucess, persistence added")
+	return 0
+end function
+
+commands["persist"] = persistCommand
+
+uploadCommand = new commandObject
+uploadCommand["Description"] = "Upload a file"
+uploadCommand["Args"] = {
+	"from": {"Description": "The local file location", "Type": "string", "Default": "0", "SupportsEnvVars": true},
+	"to": {"Description": "The remote file location", "Type": "string", "Default": "0", "SupportsEnvVars": true}
+}
+uploadCommand["Parameters"] = {}
+uploadCommand["ExpectedResponses"] = {"number": [0]}
+uploadCommand["help"] = function()
+helpString = "Upload a local file to the remote session
+
+Parameters:
+	None
+
+Arguments:
+	from - The local file location
+	to - The remote file location
+
+Usage: upload [from=] [to=]
+"
+return helpString
+end function
+uploadCommand["run"] = function(kwargs)
+	if not globals.current_shell then return "No session currently selected"
+	argSum = sum([kwargs["from"] != "0", kwargs["to"] != "0"])
+	if argSum < 2 then return "Too few arguments given"
+	uploadFile = globals.hc.File(kwargs["from"])
+	if not uploadFile then return "Unable to access file/folder on local device at "+kwargs["from"]
+	if not uploadFile.has_permission("r") then return "Unable to read file/folder on local device at "+kwargs["from"]
+	remoteFile = globals.hc.File(kwargs["to"])
+	if not remoteFile then return "Unable to create file/folder on remote device at "+kwargs["to"]
+	if not remoteFile.has_permission("w") then return "Unable to read file/folder on local device at "+kwargs["to"]
+	wait 0.1
+	get_shell.scp(kwargs["from"], kwargs["to"], globals.current_shell)
+	showText("Sucess, file/folder uploaded")
+	return 0
+end function
+
+commands["upload"] = uploadCommand
+
+downloadCommand = new commandObject
+downloadCommand["Description"] = "Download a file"
+downloadCommand["Args"] = {
+	"from": {"Description": "The remote file location", "Type": "string", "Default": "0", "SupportsEnvVars": true}
+}
+downloadCommand["Parameters"] = {}
+downloadCommand["ExpectedResponses"] = {"number": [0]}
+downloadCommand["help"] = function()
+helpString = "Download a remote file to the loot folder on your server
+
+Parameters:
+	None
+
+Arguments:
+	from - The remote file location
+
+Usage: download [from=]
+"
+return helpString
+end function
+downloadCommand["run"] = function(kwargs)
+	if not globals.current_shell then return "No session currently selected"
+	if kwargs["from"] == "0" then return "No file specified"
+	downloadFile = globals.hc.File(kwargs["from"])
+	if not downloadFile then return "Unable to access file/folder on remote device at "+kwargs["from"]
+	if not downloadFile.has_permission("r") then return "Unable to read file/folder on remote device at "+kwargs["from"]
+	get_shell.scp(kwargs["from"], home_dir+"/Weaver/loot", get_shell)
+	showText("Sucessfully downloaded "+kwargs["from"])
+	return 0
+end function
+
+commands["download"] = downloadCommand
+
+generateCommand = new commandObject
+generateCommand["Description"] = "Generate an rshell"
+generateCommand["Args"] = {
+	"-t": {"Description": "The name of the template to use", "Type": "string", "Default": "0", "SupportsEnvVars": true},
+	"-pn": {"Description": "The name the rshell process should have", "Type": "string", "Default": "0", "SupportsEnvVars":false},
+	"-o": {"Description": "The name the output file should have", "Type": "string", "Default":"out.rshell", "SupportsEnvVars":false},
+	"-ip": {"Description": "The IP address to call back to", "Type":"string","Default":globals.hc.public_ip, "SupportsEnvVars":true},
+	"-p": {"Description": "The port to call back to", "Type":"number", "Default": 1222, "SupportsEnvVars":false}
+}
+generateCommand["Parameters"] = {}
+generateCommand["ExpectedResponses"] = {"number": [0]}
+generateCommand["help"] = function()
+helpString = "Generates a reverse shell executable using the given template, -ip, -o and -p are optional as they can be automatically filled in
+
+Parameters:
+	None
+
+Arguments:
+	-t - The name of the template to use
+	-pn - The name the rshell process should have
+	-o - The name the output file should have (optional)
+	-ip - The IP address to call back to (optional)
+	-p - The port to call back to (optional)
+
+Usage: generate [-t=] [-pn=] [-o=] [-ip=] [-p=]
+"
+return helpString
+end function
+generateCommand["run"] = function(kwargs)
+	argSum = sum([kwargs["-t"] != "0", kwargs["-pn"] != "0"])
+	if argSum < 2 then return "Too few arguments given"
+	extension = ".wt"
+	if kwargs["-t"].indexOf(".wt") != null then extension = ""
+	template_file = globals.hc.File(home_dir+"/Weaver/templates/"+kwargs["-t"]+extension)
+	if not template_file then return "Template with name '"+kwargs["-t"]+"' is not in your templates folder!"
+	showText("Template '<b>" + kwargs["-t"] +"</b>' selected...")
+	showText("Process name set to '<b>" + kwargs["-pn"] + "</b>'...")
+	showText("IP set to '<b>"+kwargs["-ip"]+"</b>'...")
+	showText("Port set to '<b>"+str(kwargs["-p"])+"</b>'...")
+	showText("Output name set to '<b>"+kwargs["-o"]+"</b>'...")
+	rShell = template_file.get_content()
+	rShell = rShell.replace("\*IP\*",kwargs["-ip"]).replace("\*P\*",str(kwargs["-p"])).replace("\*PN\*",kwargs["-pn"])
+	globals.hc.touch(home_dir+"/Weaver/output",kwargs["-o"]+".src")
+	output_file = globals.hc.File(home_dir+"/Weaver/output/"+kwargs["-o"]+".src")
+	output_file.set_content(rShell)
+	f = globals.hc.File(home_dir+"/Weaver/output/"+output_name)
+	if f then f.delete()
+	buildScript = get_shell.build(home_dir+"/Weaver/output/"+kwargs["-o"]+".src",home_dir+"/Weaver/output/",false)
+	output_file.delete()
+	if buildScript != "" then return "Unable to build rshell, Error: "+buildScript
+	showText("Successfully saved rshell to '<b>"+home_dir+"/Weaver/output/"+kwargs["-0"]+"</b>'")
+	return 0
+end function
+
+commands["generate"] = generateCommand
+
+templatesCommand = new commandObject
+templatesCommand["Description"] = "List templates"
+templatesCommand["Args"] = {}
+templatesCommand["Parameters"] = {}
+templatesCommand["ExpectedResponses"] = {"number": [0]}
+templatesCommand["help"] = function()
+helpString = "Lists all available templates in your /home/[user]/Weaver/templates folder
+
+Parameters:
+	None
+
+Arguments:
+	None
+
+Usage: templates
+"
+return helpString
+end function
+templatesCommand["run"] = function(kwargs)
+	template_list = globals.hc.File(home_dir+"/Weaver/templates").get_files()
+	s = ""
+	if template_list.len > 1 then s = "s"
+	showText("Found '<b>"+str(template_list.len)+"</b>' template"+s+":")
+	for template in template_list
+		showText(template.name.replace(".wt", ""))
+	end for
+	return 0
+end function
+
+commands["templates"] = templatesCommand
+
+getUserCredentials=function(computer)
+	passwdFile = computer.File("/etc/passwd")
+	if not passwdFile.has_permission("r") then return "Unable to steal user passwords, no read privellege"
+	content = passwdFile.get_content().split(char(10))
+	passwds = []
+	for user in content
+		if user.indexOf(":") != null then passwds.push(user)
+	end for
+	return passwds
+end function
+
+getUserConfigFileContents=function(location, label)
+	contents = {}
+	userList = globals.current_shell.host_computer.File("/home")
+	if not userList.has_permission("r") then return "Unable to pull " + label + " file, no home read privellege"
+	for user in userList.get_folders()
+		if not user.has_permission("r") then
+			showText("Unable to pull " + label + " file, no user read privellege")
+			continue
+		end if
+		for tmpFolder in user.get_folders()
+			if tmpFolder.name != "Config" then continue
+			for tmpFile in tmpFolder.get_files()
+				if tmpFile.name != location then continue
+				if not file.has_permission("r") then
+					showText("Unable to pull " + label + " file, no " + location + " read privellege")
+					break
+				end if
+				tmpData = tmpFile.get_content().split(char(10))
+				contents[user] = tmpData
+			end for
+		end for
+	end for
+	return contents
+end function
+
+autoDecipher=function(cipherText)
+	preText = null
+	if cipherText.split(":").len > 1 then
+		preText = cipherText.split(":")[0]
+		cipherText = cipherText.split(":")[1]
+	end if
+
+	for hash in globals.hashMap
+		if hash["key"] == cipherText then
+			if not preText then return hash["value"]
+			return preText + " : " + hash["value"]
+		end if
+	end for
+
+	//So it looks normal
+	wait 0.1
+	decipherText = crypto.decipher(cipherText)
+	globals.hashMap.push(cipherText)
+	globals.hashMap[cipherText] = decipherText
+
+	if not preText then return decipherText
+	return preText + " : " + decipherText
+end function
+
+stealCommand = new commandObject
+stealCommand["Description"] = "Steal from current ses"
+stealCommand["Args"] = {}
+stealCommand["Parameters"] = {
+	"-u": {"Description": "Steal user accounts", "Default": false},
+	"-b": {"Description": "Steal bank accounts", "Default": false},
+	"-m": {"Description": "Steal mail accounts", "Default": false},
+	"-d": {"Description": "Decipher passwords", "Default": false}
+}
+stealCommand["ExpectedResponses"] = {"number": [0]}
+stealCommand["help"] = function()
+helpString = "Steal accounts from the current session
+
+Parameters:
+	-u - Steal user accounts
+	-b - Steal bank accounts
+	-m - Steal mail accounts
+	-d - Decipher passwords
+
+Arguments:
+	None
+
+Usage: steal [-u] [-b] [-m] [-d]
+"
+return helpString
+end function
+stealCommand["run"] = function(kwargs)
+	params = []
+	if kwargs["-u"] then params.push("users")
+	if kwargs["-b"] then params.push("bank")
+	if kwargs["-m"] then params.push("mail")
+	if params.len == 0 then return "At least 1 type of account needs to be specified"
+	
+	pw = {"Users": [], "Bank": [], "Mail": []}
+	if params["users"] then
+		showText("Stealing user passwords"+char(10))
+		tmpPwds = getUserCredentials(globals.hc)
+		if typeof(tmpPwds) == "string" then
+			showText(tmpPwds)
+		else
+			pw["Users"] = tmpPwds
+			showText("Found user passwords: " + str(tmpPwds.len))
+			for passwd in tmpPwds
+				showText(passwd)
+			end for
+		end if
+	end if
+
+	if params["bank"] then
+		showText("Stealing bank passwords"+char(10))
+		bankContents = getUserConfigFileContents("Bank.txt", "bank")
+		if typeof(bankContents) == "string" then
+			showText(bankContents)
+		else
+			for user in bankContents.indexes()
+				showText("Found bank passwords of '"+user+"': "+str(bankContents[user].len))
+				for passwd in bankContents[user]
+					showText(passwd)
+					pw["Bank"].push(passwd)
+				end for
+			end for
+		end if
+	end if
+
+	if params["mail"] then
+		showText("Stealing mail passwords"+char(10))
+		mailContents = getUserConfigFileContents("Mail.txt", "mail")
+		if typeof(mailContents) == "string" then
+			showText(mailContents)
+		else
+			for user in mailContents.indexes()
+				showText("Found mail passwords of '"+user+"': "+str(bankContents[user].len))
+				for passwd in mailContents[user]
+					showText(passwd)
+					pw["Mail"].push(passwd)
+				end for
+			end for
+		end if
+	end if
+
+	if kwargs["-d"] then
+		showText("Deciphering passwords"+char(10))
+		for typeName in pw.indexes()
+			showText(typeName + " passwords:"+char(10))
+			for passwd in pw[typeName]
+				decipherText = autoDecipher(passwd)
+				showText(decipherText)
+			end for
+		end for
+	end if
+
+	return 0
+end function
+
+commands["steal"] = stealCommand
+
+procsCommand = new commandObject
+procsCommand["Description"] = "Show a session's processes"
+procsCommand["Args"] = {}
+procsCommand["Parameters"] = {}
+procsCommand["ExpectedResponses"] = {"number": [0]}
+procsCommand["help"] = function()
+helpString = "Show running processec on the selected session
+
+Parameters:
+	None
+
+Arguments:
+	None
+
+Usage: procs
+"
+return helpString
+end function
+procsCommand["run"] = function(kwargs)
+	if globals.current_shell then
+		showText("Current processes of session <b>("+globals.sid+")</b>"+char(10))
+		showText(format_columns(globals.current_shell.host_computer.show_procs))
+	else
+		showText("No session currently selected")
+	end if
+	return 0
+end function
+
+commands["procs"] = procsCommand
+
+decipherCommand = new commandObject
+decipherCommand["Description"] = "Decipher an MD5 hash"
+decipherCommand["Args"] = {
+	"input" : {"Description": "The input string or filename", "Type": "string", "Default":"0", "SupportsEnvVars":true}
+}
+decipherCommand["Parameters"] = {
+	"-f": {"Description": "Input is a filename", "Default": true}
+}
+decipherCommand["ExpectedResponses"] = {"number": [0]}
+decipherCommand["help"] = function()
+helpString = "Cracks the given hashes in account (user:hash) format or string (hash) format
+
+Parameters:
+	-f - The input is a file
+
+Arguments:
+	input - The account:hash, hash or filename for hashes to be read from
+
+Usage: decipher [input=] [-f]
+"
+return helpString
+end function
+decipherCommand["run"] = function(kwargs)
+	if kwargs["input"] == "0" then return "Nothing to decipher"
+	if kwargs["-f"] then
+		showText("File mode enabled")
+		tmpFile = globals.hc.File(kwargs["-f"])
+		if not tmpFile then return "Decipher stopped - Invalid path"
+		if not tmpFile.has_permission("r") then return "Decipher stopped - Can't read file"
+		hashes = tmpFile.get_content().split(char(10))
+	else
+		hashes = [kwargs["input"]]
+	end if
+	showText("Found "+str(hashes.len)+" hashes:"+char(10))
+	for hash in hashes
+		decipheredText = autoDecipher(hash)
+		showText(hash+" - "+decipheredText)
+	end for
+	return 0
+end function
+
+commands["decipher"] = decipherCommand
+
 console = function(metaxploit,crypto,rshell_lib)
-	commands = {"help": ["[command]", "Get info about a command", "help [command]", "Get information about a given command"],
-	"generate": ["[-t,-pn,-o,-ip,-p]","Generate an rshell","generate [-t (template_name)] [-pn (process_name)] [Optional: -o (output_name)] [Optional: -ip (IP)] [Optional: -p (port)]","Generates a reverse shell executable using the given template, -ip and -p are optional as they can be automatically filled in"],
-	"templates": ["[N/A]", "List templates", "templates", "Lists all available templates in your /home/[user]/Weaver/templates folder"],
-	"sessions": ["[-i/-d]","List all sessions","sessions [Optional: -i (sessionid) OR -d]","List all available rshell sessions, interact with one, or stop an interaction"],
-	"ses": ["[-t]", "Show current session or open a terminal", "ses [Optional: -t]", "Show information about the currently selected session, or open a terminal"],
-	"steal": ["[-u,-b,-m,-d]","Steal from current ses","steal [-u AND OR -b AND OR -m] [Optional: -d]", "Steal data from the current session, -u = users, -b = bank, -m = mail, -d = decipher"],
-	"upload": ["[from,to]", "Upload a file", "upload <local/file/path> <remote/file/path>", "Upload a local file to the remote session"],
-	"download": ["[from]", "Download a file", "download <remote/file/path>", "Download a remote file to the loot folder on your server"],
-	"brick": ["[N/A]", "Brick a sessions", "brick", "Completely bricks the targeted session"],
-	"persist": ["[-f]", "Add persistence to a session", "persist [-f (rshell_filled_template)]","Use the given filled out template file to add persistence to the targeted session"],
-	"procs": ["[N/A]", "Shows session's processes","procs","Show running processec on the selected session"],
-	"kill": ["[ID]", "Kill the specified process","kill (processID)","Kill the specified process on the current shell"],
-	"clearlogs": ["[N/A]", "Clear session's logs", "clearlogs", "Clear the current session's logs"],
-	"ssh": ["[-u,-pw,-ip,-p]", "Create a session via shell", "ssh [-u (username)] [-pw (password)] [-ip IP)] [Optional: -p (port)]", "Open a session via ssh to select as a session."],
-	"hashes": ["[N/A]", "Show number of hashes in the database", "hashes", "Count all hashes in the hash database"],
-	"decipher": ["[-f]", "Decipher an md5", "decipher [(string/account) OR -f (filename containing strings or accounts)]", "Cracks the given hashes in account (user:hash) format or string (hash) format"],
-	"clear": ["[N/A]","Clear the screen","clear","Clear the terminal window"],
-	"streamer": ["[N/A]", "Enable streamer mode", "streamer", "Enable streamer mode to hide private info"],
-	"exit": ["[N/A]","Exit the application","exit","Exit "+program_path.split("/")[-1]]}
-	clear_screen()
-	exit2 = false
 	uname = home_dir.split("/")[-1]
-	current_shell = null
-	sid = null
-	smode = false
-	hc = get_shell.host_computer
-	print "Loading hash database..."
-	hashMap = loadHashes()
-	print "Spiderwebs are cool so im gonna put an Ascii one here"//spider/spiderweb here
-	print "-----                                                "
-	print "Welcome to weaver "+uname
-	print "Current version: <b>1.4</b>"+char(10)
-	while exit2 == false
-		if sid != null then
-			sd = "(ses '<b>"+str(sid)+"</b>')"
+	globals.current_shell = null
+	globals.sid = null
+	globals.streamer_mode = false
+	globals.hc = get_shell.host_computer
+	commands = sortCommands(commands)
+	history = []
+	hC = get_shell.host_computer
+	envVars = init(current_path)
+	envVars = sortEnvVars()
+	tempVars = {}
+	terminalData = ""
+	showText("Loading hash database...")
+	globals.hashMap = loadHashes()
+	showText("Spiderwebs are cool so im gonna put an Ascii one here")//spider/spiderweb here
+	showText("-----                                            ----")
+	showText("Welcome to weaver "+uname)
+	showText("Current version: <b>" + globals.current_version + "</b>"+char(10))
+	while true
+		if globals.sid != null then
+			sd = "(ses '<b>"+str(globals.sid)+"</b>')"
 		else
 			sd = ""
 		end if
-		if smode then
-			command = user_input("["+uname+"@ internet - Weaver] "+sd+"> ")
+		if globals.streamer_mode then
+			prefix = "["+uname+"@ internet - Weaver] "+sd+"> "
 		else
-			command = user_input("["+uname+"@"+hc.public_ip+" - "+hc.local_ip+"] "+sd+"> ")
+			prefix = "["+uname+"@"+globals.hc.public_ip+" - "+globals.hc.local_ip+"] "+sd+"> "
 		end if
-		if command.split(" ")[0] == "help" then
-			if len(command.split(" ")) == 1 then
-				help_text = "Name Arguments Description"
-				for c in commands
-					help_text = help_text + char(10) + c["key"]+" "+c["value"][0]+" 3"
-				end for
-				help_text = format_columns(help_text)
-				help_text = help_text.split(char(10))
-				numdone = 1
-				for i in commands
-					help_text[numdone] = help_text[numdone].replace("3",i["value"][1])
-					numdone = numdone + 1
-				end for
-				help_text = help_text.join(char(10))
-				print help_text
-			else
-				ch = command.split(" ")[1]
-				if commands.indexes().indexOf(ch) != null then
-					help_text = "Name: 1\nDescription: 1\nUsage: 1\n"
-					help_text = format_columns(help_text)
-					help_text = help_text.split(char(10))
-					help_text[0] = help_text[0].replace("1",ch)
-					help_text[1] = help_text[1].replace("1",commands[ch][-1])
-					help_text[2] = help_text[2].replace("1",commands[ch][-2])
-					help_text = help_text.join(char(10))
-					print help_text
-				else
-					print "Error: Command '"+ch+"' not found!\n"
-				end if
-			end if
-		else if command.split(" ")[0] == "hashes" then
-			print hashMap.len + " hashes loaded!"
-		else if command.split(" ")[0] == "streamer" then
-			if smode then
-				smode = false
-				print "Streamer mode disabled"
-			else
-				smode = true
-				clear_screen()
-				print "Streamer mode enabled"
-			end if
-		else if command.split(" ")[0] == "kill" then
-			if len(command.split(" ")) > 1 then
-				if current_shell then
-					pid = command.split(" ")[1]
-					procs = current_shell.host_computer.show_procs.split(char(10))
-					p = []
-					for pr in procs
-						if pr.split(" ")[1] != "PID" then p.push(pr.split(" ")[1])
-					end for
-					if p.indexOf(pid) != null then
-						print "No process with id "+pid+" found"
-					else
-						cp = current_shell.host_computer.close_program(pid.to_int)
-						if not cp then
-							print "Unable to kill process with id "+pid
-						else
-							print "Process killed successfully"
-						end if
-					end if
-				else
-					print "No session currently selected"
-				end if
-			else
-				print "No process id specified"
-			end if
-		else if command.split(" ")[0] == "sessions" then
-			if len(command.split(" ")) > 1 then
-				if command.split(" ")[1] == "-i" then
-					print()
-					if command.split(" ").len > 2 then
-						f = metaxploit.rshell_server
-						if f.len == 0 then
-							print "No sessions online!"
-						else
-							if f.len - 1 >= command.split(" ")[2].to_int then
-								current_shell = f[command.split(" ")[2].to_int]
-								sid = command.split(" ")[2]
-								print "Session with ID '<b>"+command.split(" ")[2]+"</b>' selected!"
-							else
-								print "No session with that ID found!"
-							end if
-						end if
-					else
-						print "No session specified!"
-					end if
-				else if command.split(" ")[1] == "-d" then
-					if current_shell then
-						print "Disabling interaction with current session"
-						current_shell = null
-						sid = null
-					else
-						print "No session currently selected"
-					end if
-				end if
-			else
-				print()
-				f = metaxploit.rshell_server
-				if typeof(f) == "string" then
-					print "Error: "+f+char(10)+"Make sure to port forward your rshell server!"
-				else
-					if f.len == 0 then
-						print "No sessions online!"
-					else
-						if f.len > 1 then
-							s = "s"
-						else
-							s = ""
-						end if
-						print f.len + " session"+s+" connected!"
-						for i in range(0, f.len - 1)
-							if not smode then
-								print "\n<b>Session (" + (i) + ")</b>\nPublic IP: " + 
-								f[i].host_computer.public_ip + "\nLocal IP: " + 
-								f[i].host_computer.local_ip
-							else
-								print "\n<b>Session (" + (i) + ")</b>\nPublic IP: Streamer mode\nLocal IP: " + 
-								f[i].host_computer.local_ip
-							end if
-						end for
-						print "\nUse sessions -i [sessionid] to interact with a session!"
-					end if
-				end if
-			end if
-		else if command.split(" ")[0] == "ses" then
-			if command.indexOf("-t") != null then
-				if current_shell then
-					print "Opening terminal to session <b>("+sid+")</b>!"+char(10)+("v" * 10)+char(10)
-					current_shell.start_terminal
-				else
-					print "No session currently selected"
-				end if
-			else
-				if current_shell then
-					print "Session <b>("+sid+")</b> currently selected\nPublic IP: " + 
-					current_shell.host_computer.public_ip + "\nLocal IP: " + 
-					current_shell.host_computer.local_ip
-				else
-					print "No session currently selected"
-				end if
-			end if
-		else if command.split(" ")[0] == "clearlogs" then
-			if current_shell then
-				logs = current_shell.host_computer.File("/var/system.log")
-				if not logs.has_permission("w") then
-					print "clearlogs is unable to continue - unable to re-write logs"
-				else
-					logs.set_content("Weaver was here")
-					print "Set logs content"
-				end if
-			else
-				print "No session currently selected"
-			end if
-		else if command.split(" ")[0] == "ssh" then
-			command = command.split(" ")
-			if command.indexOf("-ip") != null then
-				ip = command[v_to_num(command,"-ip")+1]
-				if command.indexOf("-u") != null then
-					user = command[v_to_num(command,"-u")+1]
-					if command.indexOf("-pw") != null then
-						passw = command[v_to_num(command,"-pw")+1]
-						if command.indexOf("-p") != null then
-							port = command[v_to_num(command,"-p")+1].to_int
-						else
-							port = 22
-						end if
-						tmp_s = get_shell.connect_service(ip,port,user,passw)
-						if typeof(tmp_s) != "shell" then
-							print "Unable to connect to specified device"
-						else
-							current_shell = tmp_s
-							sid = "Custom"
-						end if
-					else
-						print "ssh unable to continue - No password given"
-					end if
-				else
-					print "ssh unable to continue - No username given"
-				end if
-			else
-				print "ssh unable to continue - No ip given"
-			end if
-		else if command.split(" ")[0] == "brick" then
-			if current_shell then
-				print "Attempting to brick current session..."
-				print "Deleting /bin folder"
-				brick(current_shell.host_computer.File("/bin"))
-				print "Deleting /usr/bin folder"
-				brick(current_shell.host_computer.File("/usr/bin"))
-				print "Deleting /lib folder"
-				brick(current_shell.host_computer.File("/lib"))
-				print "Deleting /boot folder"
-				brick(current_shell.host_computer.File("/boot"))
-				print "Deleting / folder"
-				brick(current_shell.host_computer.File("/"))
-				print "Grabbing processes"
-				procs = current_shell.host_computer.show_procs.split(char(10))
-				p = []
-				for pr in procs
-					if pr.split(" ")[1] != "PID" then p.push(pr.split(" ")[1])
-				end for
-				print "Killing all possible processes"
-				for proc in p
-					cp = current_shell.host_computer.close_program(proc.to_int)
-					if not cp then print "Unable to kill process with id "+proc
-				end for
-				print "Finished brick attempt"
-			else
-				print "No session currently selected"
-			end if
-		else if command.split(" ")[0] == "persist" then
-			if current_shell then
-				command = command.split(" ")
-				if command.indexOf("-f") != null then
-					r = command[v_to_num(command,"-f")+1]
-					r_f = hc.File(r)
-					if not r_f then
-						print "persist is unable to continue - unable to find specified file"
-					else
-						if not r_f.has_permission("r") then
-							print "persist is unable to continue - unable to read specified file"
-						else
-							print "Copying local file..."
-							r_f = r_f.get_content()
-							rs_users = current_shell.host_computer.File("/home").get_folders
-							rs_users = rs_users[-1].path
-							current_shell.host_computer.touch(rs_users,"t.src")
-							rs_f = current_shell.host_computer.File(rs_users+"/t.src")
-							rs_f.set_content(r_f)
-							if not current_shell.host_computer.File("/etc/init.d") then current_shell.host_computer.create_folder("/etc","init.d")
-							print "Building file..."
-							f = current_shell.build(rs_users+"/t.src","/etc/init.d")
-							if f != "" then
-								print "Unable to build file, stopping... Error: "+f
-								rs_f.delete()
-							else
-								rs_f.delete()
-								print "Renaming file..."
-								rs_f = current_shell.host_computer.File("/etc/init.d/t")
-								print rs_f
-								rs_f.copy("/etc/init.d",".t")
-								rs_f.delete()
-								print "Sucess, persistence added"
-							end if
-						end if
-					end if
-				else
-					print "persist is unable to continue - no file specified"
-				end if
-			else
-				print "No session currently selected"
-			end if
-		else if command.split(" ")[0] == "upload" then
-			command = command.split(" ")
-			if current_shell then
-				if command.len < 3 then
-					print "Too few arguments given"
-				else
-					if not hc.File(command[1]) then
-						print "Unable to access file/folder on local device at "+command[1]
-					else
-						if not hc.File(command[1]).has_permission("r") then
-							print "Unable to access file/folder on local device at "+command[1]
-						else
-							if not current_shell.host_computer.File(command[2]) then
-								print "Unable to access file/folder on remote device at "+command[2]
-							else
-								if not current_shell.host_computer.File(command[2]).has_permission("w") then
-									print "Unable to write file/folder on remote device at "+command[2]
-								else
-									get_shell.scp(command[1], command[2], current_shell)
-									print "Successfully uploaded "+command[1]
-								end if
-							end if
-						end if
-					end if
-				end if
-			else
-				print "No session currently selected"
-			end if
-		else if command.split(" ")[0] == "download" then
-			command = command.split(" ")
-			if current_shell then
-				if command.len < 2 then
-					print "Too few arguments given"
-				else
-					if not current_shell.host_computer.File(command[1]) then
-						print "Unable to access file/folder on remote device"
-					else
-						if not current_shell.host_computer.File(command[1]).has_permission("r") then
-							print "Unable to read file/folder on remote device"
-						else
-							current_shell.scp(command[1], home_dir+"/Weaver/loot", get_shell)
-							print "Successfully downloaded "+command[1]
-						end if
-					end if
-				end if
-			else
-				print "No session currently selected"
-			end if
-		else if command.split(" ")[0] == "generate" then
-			command = command.split(" ")
-			if command.indexOf("-t") != null then
-				template_name = command[v_to_num(command,"-t")+1]
-				templates_folder = hc.File(home_dir+"/Weaver/templates")
-				extension = ".wt"
-				if template_name.indexOf(".wt") != null then extension = ""
-				template_file = hc.File(home_dir+"/Weaver/templates/"+template_name+extension)
-				if not template_file then
-					print "Template with name '"+template_name+"' is not in your templates folder!"
-				else
-					print "Template '<b>"+template_name+"</b>' selected..."
-					if command.indexOf("-pn") != null then
-						process_name = command[v_to_num(command,"-pn")+1]
-						print "Process name set to '<b>"+process_name+"</b>'..."
-						if command.indexOf("-ip") != null then
-							ip = command[v_to_num(command,"-ip")+1]
-							print "IP set to '<b>"+ip+"</b>'..."
-						else
-							ip = hc.public_ip
-							print "IP defaulted to '<b>"+ip+"</b>'..."
-						end if
-						if command.indexOf("-p") != null then
-							port = command[v_to_num(command,"-p")+1]
-							print "Port set to '<b>"+port+"</b>'..."
-						else
-							port = "1222"
-							print "Port defaulted to '<b>"+port+"</b>'..."
-						end if
-						if command.indexOf("-o") != null then
-							output_name = command[v_to_num(command,"-o")+1]
-							print "Output name set to '<b>"+output_name+"</b>'..."
-						else
-							output_name = template_name+".rshell"
-							print "Output name defaulted to '<b>"+output_name+"</b>'..."
-						end if
-						rs = template_file.get_content()
-						rs = rs.replace("\*IP\*",ip).replace("\*P\*",port).replace("\*PN\*",process_name)
-						output_file = hc.File(home_dir+"/Weaver/output/"+output_name)
-						overwrite = true
-						if output_file then
-							overwrite = user_input("\nA file was detected at '<b>"+home_dir+"/Weaver/output/"+output_name+"</b>'"+ char(10)+ char(10)+"Do you with to overwrite it [y/N] :    ")
-							if overwrite.indexOf("Y") != null or overwrite.indexOf("y") != null then
-								print "\nOverwriting..."
-							else
-								print "\nCancelled due to overwrite!"
-								overwrite = false
-							end if
-						end if
-						if overwrite then
-							hc.touch(home_dir+"/Weaver/output",output_name+".src")
-							output_file = hc.File(home_dir+"/Weaver/output/"+output_name+".src")
-							output_file.set_content(rs)
-							f = hc.File(home_dir+"/Weaver/output/"+output_name)
-							if f then f.delete()
-							bS = get_shell.build(home_dir+"/Weaver/output/"+output_name+".src",home_dir+"/Weaver/output/",false)
-							if bS == "" then
-								print "Successfully saved rshell to '<b>"+home_dir+"/Weaver/output/"+output_name+"</b>'"
-							else
-								print "Unable to build rshell, Error: "+bS
-							end if
-							output_file.delete()
-						end if
-					else
-						print "No process name specified, unable to continue!"
-					end if
-				end if
-			else
-				print "No template specified, unable to continue!"
-			end if
-		else if command.split(" ")[0] == "templates" then
-			templates = hc.File(home_dir+"/Weaver/templates").get_files()
-			if templates.len > 1 then
-				s = "s"
-			else
-				s = ""
-			end if
-			print "Found '<b>"+str(templates.len)+"</b>' template"+s+":"
-			for t in templates
-				print t.name.replace(".wt","")
-			end for
-		else if command.split(" ")[0] == "steal" then
-			if current_shell then
-				s = [false,false,false,false]
-				c = command.split(" ")
-				if c.indexOf("-u") != null then s[0] = true
-				if c.indexOf("-b") != null then s[1] = true
-				if c.indexOf("-m") != null then s[2] = true
-				if c.indexOf("-d") != null then s[3] = true
-				if s[3] then print("Decipher mode enabled")
-				if s.indexOf(true) != null then
-					pw = {"Users": [], "Bank": [], "Mail": []}
-					if s[0] then
-						print "Stealing user passwords\n"
-						cf = current_shell.host_computer.File("/etc/passwd")
-						if not cf.has_permission("r") then
-							print "Unable to steal user passwords, no read privellege\n"
-						else
-							p = cf.get_content()
-							p = p.split(char(10))
-							t = []
-							for u in p
-								if u.indexOf(":") != null then t.push(u)
-							end for
-							p = t
-							print "Found user passwords: "+str(p.len)
-							for u in p
-								print(u)
-								pw["Users"].push(u)
-							end for
-							print()
-						end if
-					end if
-					if s[1] then
-						print "Stealing bank passwords\n"
-						ul = current_shell.host_computer.File("/home")
-						if not ul.has_permission("r") then
-							print "Unable to steal bank passwords, no home read privellege\n"
-						else
-							for user in ul.get_folders()
-								if not user.has_permission("r") then
-									print "Unable to steal bank passwords from '"+user.name+"', no user read privellege\n"
-								else
-									for tmp in user.get_folders()
-										if tmp.name != "Config" then continue
-										for file in tmp.get_files()
-											if file.name != "Bank.txt" then continue
-											if not file.has_permission("r") then
-												print "Unable to steal bank passwords from '"+user.name+"', no Bank.txt read privellege\n"
-											else
-												b = file.get_content
-												b = b.split(char(10))
-												t = []
-												for u in b
-													if u.indexOf(":") != null then t.push(u)
-												end for
-												b = t
-												print "Found bank passwords of '"+user.name+"': "+str(b.len)
-												for u in b
-													print u
-													pw["Bank"].push(u)
-												end for
-												print()
-											end if
-										end for
-									end for
-								end if
-							end for
-						end if
-					end if
-					if s[2] then
-						print "Stealing mail passwords\n"
-						ul = current_shell.host_computer.File("/home")
-						if not ul.has_permission("r") then
-							print "Unable to steal mail passwords, no home read privellege\n"
-						else
-							for user in ul.get_folders()
-								if not user.has_permission("r") then
-									print "Unable to steal mail passwords from '"+user.name+"', no user read privellege\n"
-								else
-									for tmp in user.get_folders()
-										if tmp.name != "Config" then continue
-										for file in tmp.get_files()
-											if file.name != "Mail.txt" then continue
-											if not file.has_permission("r") then
-												print "Unable to steal mail passwords from '"+user.name+"', no Mail.txt read privellege\n"
-											else
-												b = file.get_content
-												b = b.split(char(10))
-												t = []
-												for u in b
-													if u.indexOf(":") != null then t.push(u)
-												end for
-												b = t
-												print "Found mail passwords of user '"+user.name+"': "+str(b.len)
-												for u in b
-													print u
-													pw["Mail"].push(u)
-												end for
-												print()
-											end if
-										end for
-									end for
-								end if
-							end for
-						end if
-					end if
-					if s[3] then
-						if s[0] then
-							print "Deciphering user passwords\n"
-							for u in range(0,pw["Users"].len-1)
-								pp = pw["Users"][u].split(":")
-								aR = false
-								for hash in hashMap
-									if hash["key"] == pp[1] then
-										pw["Users"][u] = pp[0] + ":" + hash["value"]
-										aR  = true
-										break
-									end if
-								end for
-								if not aR then
-									wait 0.1
-									p = crypto.decipher(pp[1])
-									pw["Users"][u] = pp[0]+":"+p
-									hashMap.push(pp[1])
-									hashMap[pp[1]] = p
-								end if
-							end for
-							for u in pw["Users"]
-								print (u.split(":")).join(" : ")
-							end for
-							print()
-						end if
-						if s[1] then
-							print "Deciphering bank passwords\n"
-							for u in range(0,pw["Bank"].len-1)
-								pp = pw["Bank"][u].split(":")
-								aR = false
-								for hash in hashMap
-									if hash["key"] == pp[1] then
-										pw["Bank"][u] = pp[0] + ":" + hash["value"]
-										aR  = true
-										break
-									end if
-								end for
-								if not aR then
-									wait 0.1
-									p = crypto.decipher(pp[1])
-									pw["Bank"][u] = pp[0]+":"+p
-									hashMap.push(pp[1])
-									hashMap[pp[1]] = p
-								end if
-							end for
-							for u in pw["Bank"]
-								print (u.split(":")).join(" : ")
-							end for
-							print()
-						end if
-						if s[2] then
-							print "Deciphering mail passwords\n"
-							for u in range(0,pw["Mail"].len-1)
-								pp = pw["Mail"][u].split(":")
-								aR = false
-								for hash in hashMap
-									if hash["key"] == pp[1] then
-										pw["Mail"][u] = pp[0] + ":" + hash["value"]
-										aR  = true
-										break
-									end if
-								end for
-								if not aR then
-									wait 0.1
-									p = crypto.decipher(pp[1])
-									pw["Mail"][u] = pp[0]+":"+p
-									hashMap.push(pp[1])
-									hashMap[pp[1]] = p
-								end if
-							end for
-							for u in pw["Mail"]
-								print (u.split(":")).join(" : ")
-							end for
-						end if
-					end if
-				else
-					print "Stealer is unable to continue - nothing specified"
-				end if
-			else
-				print "No session currently selected"
-			end if
-		else if command.split(" ")[0] == "procs" then
-			if current_shell then
-				print "Current processes of session <b>("+sid+")</b>"+char(10)
-				print format_columns(current_shell.host_computer.show_procs)
-			else
-				print "No session currently selected"
-			end if
-		else if command.split(" ")[0] == "decipher" then
-			c = command.split(" ")
-			if c.len < 2 then
-				print "Decipher stopped - Invalid usage"
-			else
-				if c.indexOf("-f") != null then
-					fpath = c[v_to_num(c,"-f")+1]
-					f = hc.File(fpath)
-					if not f then
-						print "Decipher stopped - Invalid path"
-					else
-						if not f.has_permission("r") != null then
-							print "Decipher stopped - Can't read file"
-						else
-							content = f.get_content()
-							content = content.split(char(10))
-							if content[0].indexOf(":") != null then
-								print "Deciphering file in password mode: "+f.name
-								for u in range(0,content.len-1)
-									pp = content[u].split(":")
-									aR = false
-									for hash in hashMap
-										if hash["key"] == pp[1] then
-											content[u] = pp[0] + ":" + hash["value"]
-											aR  = true
-											break
-										end if
-									end for
-									if not aR then
-										wait 0.1
-										p = crypto.decipher(pp[1])
-										content[u] = pp[0]+":"+p
-										hashMap.push(pp[1])
-										hashMap[pp[1]] = p
-									end if
-								end for
-								for u in content
-									print (u.split(":")).join(" : ")
-								end for
-							else
-								print "Deciphering file in string mode: "+f.name
-								for u in range(0,content.len-1)
-									aR = false
-									for hash in hashMap
-										if hash["key"] == content[u] then
-											content[u] = hash["value"]
-											aR  = true
-											break
-										end if
-									end for
-									if not aR then
-										wait 0.1
-										p = crypto.decipher(content[u])
-										hashMap.push(content[u])
-										hashMap[content[u]] = p
-										content[u] = p
-									end if
-								end for
-								for u in content
-									print u
-								end for
-							end if
-						end if
-					end if
-				else
-					if c[1].indexOf(":") != null then
-						print "Deciphering account: "+c[1]
-						pp = c[1].split(":")
-						aR = false
-						for hash in hashMap
-							if hash["key"] == pp[1] then
-								content = hash["value"]
-								aR  = true
-								break
-							end if
-						end for
-						if not aR then
-							wait 0.1
-							content = crypto.decipher(pp[1])
-							hashMap.push(pp[1])
-							hashMap[pp[1]] = content
-						end if
-						content = pp[0]+" : "+content
-						print "Deciphered account: "+content
-					else
-						print "Deciphering string: "+c[1]
-						aR = false
-						for hash in hashMap
-							if hash["key"] == c[1] then
-								content = hash["value"]
-								aR  = true
-								break
-							end if
-						end for
-						if not aR then
-							wait 0.1
-							content = crypto.decipher(c[1])
-							hashMap.push(c[1])
-							hashMap[c[1]] = content
-						end if
-						print "Deciphered string: "+content
-					end if
-				end if
-			end if
-		else if command.split(" ")[0] == "clear" then
-			clear_screen
-		else if command.split(" ")[0] == "exit" then 
-			exit2 = true
-		else
-			print "Error: Command '"+command.split(" ")[0]+"' not found!"
-		end if
-	end while
+
+		// TERMINAL HERE
+
+		command = ""
+	    // Get user input
+	    r = smartInput(history, prefix)
+	    command = r[0]
+	    if not command then continue
+	    history = r[1]
+	    if len(history[-1].split(" ")) > 1 then
+	        entry = history[-1]
+	    else
+	        entry = command
+	    end if
+	    if commands.hasIndex(command) then
+	        assignments = parseAssignment(entry)
+	        if typeof(assignments) == "string" then
+	            terminalData = [terminalData, assignments].join(char(10))
+	            continue
+	        end if
+	        entry = assignments[0]
+	        // If the command exists, define arguments/parameters given
+	        arguments = parseArguments(entry)
+	        if typeof(arguments)== "string" then
+	            terminalData = [terminalData, arguments].join(char(10))
+	            continue
+	        end if
+
+	        // Run the command
+	        r = commands[command].run(arguments)
+	        // Check the response - error, or unexpected response
+	        if typeof(r) == "string" and r.split(" ")[0] == "Error:" then
+	            terminalData = terminalData+char(10)+r
+	            continue
+	        else if not commands[command]["ExpectedResponses"].hasIndex(typeof(r)) then
+	            terminalData = terminalData+char(10)+"Error: Command '"+command+"' returned unexpected response type '"+typeof(r)+"'"
+	            continue
+	        else if len(commands[command]["ExpectedResponses"][typeof(r)]) > 0 and not commands[command]["ExpectedResponses"][typeof(r)].indexOf(r) != null then
+	            terminalData = terminalData+char(10)+"Error: Command '"+command+"' returned unexpected response '"+str(r)+"'"
+	            continue
+	        end if
+	        if r == -1 then break
+	        if r != 0 then
+	            if len(assignments) > 1 then
+	                tempVars["#"+assignments[1]] = r
+	            else
+	                terminalData = [terminalData, str(r)].join(char(10))
+	            end if
+	        end if
+	    else
+	        terminalData = [terminalData, [command, ": command not found"].join("")].join(char(10))
+	    end if
+    end while
 	print "Saving hash database..."
-	saveHashes(hashMap)
+	saveHashes(globals.hashMap)
 end function
 
 print "Checking setup..."

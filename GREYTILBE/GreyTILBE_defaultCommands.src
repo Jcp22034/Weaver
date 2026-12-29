@@ -1,0 +1,307 @@
+helpCommand = new commandObject
+helpCommand["Description"] = "Get help with a command"
+helpCommand["Args"] = {"command": {"Description": "The command to get help for", "Type": "string", "Default": "0", "SupportsEnvVars": true}}
+helpCommand["Parameters"] = {}
+helpCommand["Aliases"] = []
+helpCommand["ExpectedResponses"] = {"number": [0]}
+helpCommand["help"] = function()
+helpString = "Provides detailed usage information about a command, or a list of commands if no command is given
+
+Parameters:
+    None
+
+Arguments:
+    command - The command to get help for (optional)
+
+Usage: help [command=]
+"
+return helpString
+end function
+helpCommand["run"] = function(kwargs)
+    command = kwargs["command"]
+    if command == "0" then
+    showText("Available commands:")
+        for command in commands.indexes()
+            showText(command)
+        end for
+        showText(char(10)+"Use help command=[command] to get information on a command")
+        return 0
+    end if
+    if not commands.hasIndex(command) then return "Error: Command '"+command+"' does not exist"
+    command = commands[command]
+    if command.help != "" then
+        showText(command.help)
+    else
+        // Print desc, then args, then params, then aliases
+        showText("Description: "+command["Description"])
+        showText(char(10) + "Arguments: "+command["Args"].join(", "))
+        showText(char(10) + "Parameters: "+command["Parameters"].join(", "))
+        showText(char(10) + "Aliases: "+command["Aliases"].join(", "))
+    end if
+    return 0
+end function
+commands["help"] = helpCommand
+
+aliasesCommand = new commandObject
+aliasesCommand["Description"] = "Set, remove, or list aliases for a command"
+aliasesCommand["Args"] = {"alias": {"Description": "The alias to add, remove or find the command for", "Type": "string", "Default": "0", "SupportsEnvVars": false},
+    "command": {"Description": "The command to edit aliases or list aliases for", "Type": "string", "Default": "0", "SupportsEnvVars": false}}
+aliasesCommand["Parameters"] = {"find": {"Description": "Find what command/s an alias is used for", "Default": false},
+    "list": {"Description": "List all aliases for a command", "Default": false},
+    "remove": {"Description": "Remove an alias", "Default": false},
+    "add": {"Description": "Add an alias", "Default": false},
+    "wipe": {"Description": "Remove all aliases for a command", "Default": false}}
+aliasesCommand["Aliases"] = []
+aliasesCommand["ExpectedResponses"] = {"number": [0]}
+aliasesCommand["help"] = function()
+helpString = "List, add, remove or wipe aliases from a command or find out what command an alias is used for
+
+Parameters:
+    find - Find what command/s an alias is used for
+    list - List all aliases for a command
+    remove - Remove an alias from a command
+    add - Add an alias to a command
+    wipe - Remove all aliases for a command
+
+Arguments:
+    alias - The alias to add, remove or find the command for (optional)
+    command - The command to edit aliases or list aliases for (optional)
+
+Usage: aliases [find|list|remove|add|wipe] [command=] [alias=]"
+return helpString
+end function
+aliasesCommand["run"] = function(kwargs)
+    // Check if correct parameters passed (there is only 1 parameter)
+    paramCount = sum([kwargs["find"], kwargs["list"], kwargs["remove"], kwargs["add"], kwargs["wipe"]])
+    if not paramCount then
+        return "Error: Missing parameter 'find', 'list', 'remove', 'add' or 'wipe'"
+    else if paramCount > 1 then
+        return "Error: Expected 1 parameter, found "+str(paramCount)
+    end if
+    if kwargs["find"] then
+        if kwargs["alias"] == "0" then return "Error: Missing argument 'alias'"
+        showText("Finding command for alias '"+kwargs["alias"]+"'...")
+        for command in commands.indexes()
+            for alias in commands[command]["Aliases"]
+                if alias == kwargs["alias"] then
+                    showText("Alias '"+kwargs["alias"]+"' is used for command '"+command+"'")
+                    break
+                end if
+            end for
+        end for
+    else
+        if kwargs["command"] == "0" then return "Error: Missing argument 'command'"
+        if commands.indexes().indexOf(kwargs["command"]) == null then return "Error: Command '"+kwargs["command"]+"' does not exist"
+        if kwargs["list"] then
+            if len(commands[kwargs["command"]]["Aliases"]) == 0 then
+                showText("No aliases for command '"+kwargs["command"]+"'")
+            else
+                showText("Aliases for command '"+kwargs["command"]+"': "+commands[kwargs["command"]]["Aliases"].join(", "))
+            end if
+        else if kwargs["wipe"] then
+            globals.commands[kwargs["command"]]["Aliases"] = []
+            showText("Aliases for command '"+kwargs["command"]+"' have been removed")
+        else
+            if kwargs["alias"] == "0" then return "Error: Missing argument 'alias'"
+            foundAlias = commands[kwargs["command"]]["Aliases"].indexOf(kwargs["alias"])
+            if kwargs["remove"] then
+                if foundAlias == null then return "Error: Alias '"+kwargs["alias"]+"' does not exist for command '"+kwargs["command"]+"'"
+                globals.commands[kwargs["command"]]["Aliases"].remove(kwargs["alias"])
+                showText("Alias '"+kwargs["alias"]+"' for command '"+kwargs["command"]+"' has been removed")
+            else if kwargs["add"] then
+                if foundAlias != null then return "Error: Alias '"+kwargs["alias"]+"' already exists for command '"+kwargs["command"]+"'"
+                globals.commands[kwargs["command"]]["Aliases"].push(kwargs["alias"])
+                showText("Alias '"+kwargs["alias"]+"' for command '"+kwargs["command"]+"' has been added")
+            end if
+        end if
+    end if
+    return 0
+end function
+commands["aliases"] = aliasesCommand
+
+exitCommand = new commandObject
+exitCommand["Description"] = "Exit the program"
+exitCommand["Args"] = {"path": {"Description": "Path to save aliases & history to", "Type": "string", "Default": current_path, "SupportsEnvVars": true}}
+exitCommand["Parameters"] = {}
+exitCommand["Aliases"] = []
+exitCommand["ExpectedResponses"] = {"number": [-1]}
+exitCommand["help"] = function()
+helpString = "Exit the program
+
+Parameters:
+    None
+
+Arguments:
+    path - Path to save aliases & history to (optional, defaults to program folder path)
+
+Usage: exit"
+return helpString
+end function
+exitCommand["run"] = function(kwargs)
+    r = saveAliases(kwargs["path"]+"/.aliases")
+    if r != 0 then return r+char(10)+"To force exit, press CTRL + C"
+    r = saveEnvironmentVariables(kwargs["path"]+"/.env")
+    if r != 0 then return r+char(10)+"To force exit, press CTRL + C"
+    return -1
+end function
+commands["exit"] = exitCommand
+
+
+envVarsCommand = new commandObject
+envVarsCommand["Description"] = "View or edit environment variables"
+envVarsCommand["Args"] = {"name": {"Description": "The name of the environment variable to edit", "Type": "string", "Default": "0", "SupportsEnvVars": false},
+    "value": {"Description": "The value to set the environment variable to", "Type": "string", "Default": "0", "SupportsEnvVars": true}}
+envVarsCommand["Parameters"] = {"list": {"Description": "List all environment variables", "Default": false},
+    "set": {"Description": "Set an environment variable", "Default": false},
+    "remove": {"Description": "Remove an environment variable", "Default": false}}
+envVarsCommand["Aliases"] = []
+envVarsCommand["ExpectedResponses"] = {"number": [0]}
+envVarsCommand["help"] = function()
+helpString = "View or edit environment variables
+
+Parameters:
+    list - List all environment variables
+    set - Set an environment variable
+    remove - Remove an environment variable
+
+Arguments:
+    name - The name of the environment variable to edit (optional)
+    value - The value to set the environment variable to (optional)
+
+Usage: enVar [list|set|remove] [name=] [value=]"
+return helpString
+end function
+envVarsCommand["run"] = function(kwargs)
+    paramCount = sum([kwargs["list"], kwargs["set"], kwargs["remove"]])
+    if not paramCount then
+        return "Error: Missing parameter 'list', 'set' or 'remove'"
+    else if paramCount > 1 then
+        return "Error: Expected 1 parameter, found "+str(paramCount)
+    end if
+    if kwargs["list"] then
+        if len(envVars) == 0 then
+            showText("No environment variables set")
+        else
+            showText("Environment variables: ")
+            for var in envVars.indexes()
+                showText("  "+var+" = "+envVars[var])
+            end for
+        end if
+        showText("")
+        if len(tempVars) == 0 then
+        showText("No temporary variables set")
+        else
+            showText("Temporary variables: ")
+            for var in tempVars.indexes()
+                typeVar = typeof(tempVars[var])
+                // Format the output based on the type
+                if typeVar == "map" then
+                    if len(tempVars[var]) == 0 then
+                        showText("  "+var+" = "+str(tempVars[var]))
+                    else
+                        counts = {}
+                        for key in tempVars[var].indexes()
+                            if counts.hasIndex(typeof(tempVars[var][key])) then
+                                counts[typeof(tempVars[var][key])] = counts[typeof(tempVars[var][key])]+1
+                            else
+                                counts[typeof(tempVars[var][key])] = 1
+                            end if
+                        end for
+                        showText("  "+var+" = map "+str(counts))
+                    end if
+                else if typeVar == "list" then
+                    if len(tempVars[var]) == 0 then
+                        showText("  "+var+" = "+str(tempVars[var]))
+                    else
+                        counts = {}
+                        for key in tempVars[var]
+                            if counts.hasIndex(typeof(key)) then
+                                counts[typeof(key)] = counts[typeof(key)]+1
+                            else
+                                counts[typeof(key)] = 1
+                            end if
+                        end for
+                        showText("  "+var+" = list "+str(counts))
+                    end if
+                else if typeVar == "string" then
+                    showText("  "+var+" = "+tempVars[var])
+                else if typeVar == "number" then
+                    showText("  "+var+" = int("+tempVars[var]+")")
+                else
+                    showText("  "+var+" = "+tempVars[var])
+                end if
+            end for
+        end if
+    else
+        if kwargs["name"] == "0" then return "Error: Missing argument 'name'"
+        if kwargs["name"][0] == "#" then return "Error: Temporary variables cannot be set using this command"
+        if kwargs["name"][0] == "$" then kwargs["name"] = kwargs["name"][1:]
+        if kwargs["set"] then
+            if kwargs["value"] == "0" then return "Error: Missing argument 'value'"
+            globals.envVars["$"+kwargs["name"]] = kwargs["value"]
+            showText("Environment variable '"+kwargs["name"]+"' has been set to '"+kwargs["value"]+"'")
+        else if kwargs["remove"] then
+            if envVars.indexes().indexOf("$"+kwargs["name"]) == null then return "Error: Environment variable '"+kwargs["name"]+"' does not exist"
+            globals.envVars.remove("$"+kwargs["name"])
+            showText("Environment variable '"+kwargs["name"]+"' has been removed")
+        end if
+    end if
+    return 0
+end function
+commands["enVar"] = envVarsCommand
+
+clearCommand = new commandObject
+clearCommand["Description"] = "Clear the terminal"
+clearCommand["Args"] = {}
+clearCommand["Parameters"] = {}
+clearCommand["Aliases"] = []
+clearCommand["ExpectedResponses"] = {"number": [0]}
+clearCommand["help"] = function()
+helpString = "Clear the terminal
+
+Parameters:
+    None
+
+Arguments:
+    None   
+
+Usage: clear"
+return helpString
+end function
+clearCommand["run"] = function(kwargs)
+    globals.terminalData = ""
+    return 0
+end function
+commands["clear"] = clearCommand
+
+echoCommand = new commandObject
+echoCommand["Description"] = "Echo text to the terminal"
+echoCommand["Args"] = {"text": {"Description": "Text to echo", "Type": "string", "Default": "0", "SupportsEnvVars": false}}
+echoCommand["Parameters"] = {}
+echoCommand["Aliases"] = []
+echoCommand["ExpectedResponses"] = {"number": [0], "string":[]}
+echoCommand["help"] = function()
+helpString = "Echo text to the terminal
+
+Parameters:
+    None
+
+Arguments:
+    text: Text to echo
+
+Usage: echo [text=]"
+return helpString
+end function
+echoCommand["run"] = function(kwargs)
+    if kwargs["text"] == "0" then
+        inp = 123
+        while inp
+            inp = user_input("> ")
+            print inp
+            globals.terminalData = globals.terminalData+char(10)+"> "+inp+char(10)+inp
+        end while
+        return 0
+    end if
+    return kwargs["text"]
+end function
+commands["echo"] = echoCommand
