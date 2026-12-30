@@ -1,8 +1,13 @@
-//Version 1.5
-globals.current_version = "1.5"
+//Version rewrite-0.1.1-alpha
+globals.current_version = "rewrite-0.1.1-alpha"
 
 //Changes:
-//Re-written to use GreyTILBE
+//Logic bug fixes
+//Crash fixes for commands 
+//The download command now downloads from the selected session instead of local shell
+//The steal command now runs for user credentials on the selected session
+//Decipher command will not crash when a file is passed, and doesn't expect a file by default
+//Move metaxploit, crypto and rshell libraries to global object
 
 //Notes:
 //Brick command cannot be run more than once on a session - You've already bricked the device
@@ -18,27 +23,27 @@ globals.hashMap = null
 print "Loading functions..."
 
 check_setup = function()
-	metaxploit = include_lib("/lib/metaxploit.so")
-	if not metaxploit then
+	globals.metaxploitLib = include_lib("/lib/metaxploit.so")
+	if not globals.metaxploitLib then
 		print "metaxploit library not found in /lib folder, searching current folder!"
-		metaxploit=include_lib(current_path+"/metaxploit.so")
-		if not metaxploit then
+		globals.metaxploitLib=include_lib(current_path+"/metaxploit.so")
+		if not globals.metaxploitLib then
 			exit "Unable to find metaxploit lib!"
 		end if
 	end if
-	crypto = include_lib("/lib/crypto.so")
-	if not crypto then
+	globals.cryptoLib = include_lib("/lib/crypto.so")
+	if not globals.cryptoLib then
 		print "crypto library not found in /lib folder, searching current folder!"
-		crypto=include_lib(current_path+"/crypto.so")
-		if not crypto then
+		globals.cryptoLib=include_lib(current_path+"/crypto.so")
+		if not globals.cryptoLib then
 			exit "Unable to find crypto lib!"
 		end if
 	end if
-	rshell_lib = include_lib("/lib/librshell.so")
-	if not rshell_lib then
+	globals.rshellLib = include_lib("/lib/librshell.so")
+	if not globals.rshellLib then
 		print "rshell library not found in /lib folder, searching current folder!"
-		rshell_lib=include_lib(current_path+"/librshell.so")
-		if not rshell_lib then
+		globals.rshellLib=include_lib(current_path+"/librshell.so")
+		if not globals.rshellLib then
 			exit "Unable to find rshell lib!"
 		end if
 	end if
@@ -50,9 +55,9 @@ check_setup = function()
 	end for
 	if not installed then
 		print "Installing rshell service..."
-		rshell_lib.install_service
+		globals.rshellLib.install_service
 		print "Starting rshell service on port 1222..."
-		rshell_lib.start_service
+		globals.rshellLib.start_service
 		p = get_router
 		used = false
 		for x in p.used_ports
@@ -73,7 +78,7 @@ check_setup = function()
 	if not globals.hc.File(home_dir+"/Weaver/hashes") then globals.hc.touch(home_dir+"/Weaver","hashes")
 	if not globals.hc.File(home_dir+"/Weaver/loot") then globals.hc.create_folder(home_dir+"/Weaver","loot")
 	user_input("Hit enter to continue...")
-	console(metaxploit,crypto,rshell_lib)
+	console()
 end function
 
 loadHashes = function()
@@ -115,8 +120,8 @@ brick = function(current_folder)
 end function
 
 
-getUserCredentials=function(computer)
-	passwdFile = computer.File("/etc/passwd")
+getUserCredentials=function(tmpShell)
+	passwdFile = tmpShell.host_computer.File("/etc/passwd")
 	if not passwdFile.has_permission("r") then return "Unable to steal user passwords, no read privellege"
 	content = passwdFile.get_content().split(char(10))
 	passwds = []
@@ -139,12 +144,12 @@ getUserConfigFileContents=function(location, label)
 			if tmpFolder.name != "Config" then continue
 			for tmpFile in tmpFolder.get_files()
 				if tmpFile.name != location then continue
-				if not file.has_permission("r") then
+				if not tmpFile.has_permission("r") then
 					showText("Unable to pull " + label + " file, no " + location + " read privellege")
 					break
 				end if
 				tmpData = tmpFile.get_content().split(char(10))
-				contents[user] = tmpData
+				contents[user.name] = tmpData
 			end for
 		end for
 	end for
@@ -167,7 +172,7 @@ autoDecipher=function(cipherText)
 
 	//So it looks normal
 	wait 0.1
-	decipherText = crypto.decipher(cipherText)
+	decipherText = globals.cryptoLib.decipher(cipherText)
 	globals.hashMap.push(cipherText)
 	globals.hashMap[cipherText] = decipherText
 
@@ -263,7 +268,7 @@ killCommand["run"] = function(kwargs)
 		if pr.split(" ")[1] != "PID" then pIDs.push(pr.split(" ")[1])
 	end for
 	if pIDs.indexOf(pid) == null then return "No process with id "+pid+" found"
-	cp = current_shell.host_computer.close_program(kwargs["id"])
+	cp = globals.current_shell.host_computer.close_program(kwargs["id"])
 	if typeof(cp) == "string" then return cp
 	showText("Process killed successfully")
 	return 0
@@ -299,8 +304,8 @@ end function
 sessionsCommand["run"] = function(kwargs)
 	paramCount = sum([kwargs["-i"], kwargs["-d"]])
 	if paramCount > 1 then return "Error: Expected 0 or 1 parameter, found "+str(paramCount)
-	found = metaxploit.rshell_server
-	if typeof(found) == "string" then return "Error: "+f+char(10)+"Make sure to port forward your rshell server!"
+	found = globals.metaxploitLib.rshell_server
+	if typeof(found) == "string" then return "Error: "+found+char(10)+"Make sure to port forward your rshell server!"
 	if found.len == 0 then
 		if paramCount == 0 then
 			showText("No sessions online!")
@@ -311,7 +316,7 @@ sessionsCommand["run"] = function(kwargs)
 	end if
 	if kwargs["-i"] and kwargs["id"] == -1 then return "No session specified!"
 	if kwargs["-i"] then
-		if kwargs["id"] >= f.len then return "No session with that ID found!"
+		if kwargs["id"] >= found.len then return "No session with that ID found!"
 		globals.current_shell = f[kwargs["id"]]
 		globals.sid = str(kwargs["id"])
 		showText("Session with ID '<b>"+globals.sid+"</b>' selected!")
@@ -518,6 +523,7 @@ persistCommand["run"] = function(kwargs)
 	showText("Copying local file...")
 	fileContent = persistFile.get_content()
 	rsUsers = globals.current_shell.host_computer.File("/home").get_folders
+	if rsUsers.len < 1 then return "persist is unable to continue - no user home folder found"
 	rsUsers = rsUsers[-1].path
 	globals.current_shell.host_computer.touch(rsUsers,"t.src")
 	rsFile = globals.current_shell.host_computer.File(rsUsers+"/t.src")
@@ -606,7 +612,7 @@ downloadCommand["run"] = function(kwargs)
 	downloadFile = globals.hc.File(kwargs["from"])
 	if not downloadFile then return "Unable to access file/folder on remote device at "+kwargs["from"]
 	if not downloadFile.has_permission("r") then return "Unable to read file/folder on remote device at "+kwargs["from"]
-	get_shell.scp(kwargs["from"], home_dir+"/Weaver/loot", get_shell)
+	get_shell.scp(kwargs["from"], home_dir+"/Weaver/loot", globals.current_shell)
 	showText("Sucessfully downloaded "+kwargs["from"])
 	return 0
 end function
@@ -658,12 +664,12 @@ generateCommand["run"] = function(kwargs)
 	globals.hc.touch(home_dir+"/Weaver/output",kwargs["-o"]+".src")
 	output_file = globals.hc.File(home_dir+"/Weaver/output/"+kwargs["-o"]+".src")
 	output_file.set_content(rShell)
-	f = globals.hc.File(home_dir+"/Weaver/output/"+output_name)
+	f = globals.hc.File(home_dir+"/Weaver/output/"+kwargs["-o"])
 	if f then f.delete()
 	buildScript = get_shell.build(home_dir+"/Weaver/output/"+kwargs["-o"]+".src",home_dir+"/Weaver/output/",false)
 	output_file.delete()
 	if buildScript != "" then return "Unable to build rshell, Error: "+buildScript
-	showText("Successfully saved rshell to '<b>"+home_dir+"/Weaver/output/"+kwargs["-0"]+"</b>'")
+	showText("Successfully saved rshell to '<b>"+home_dir+"/Weaver/output/"+kwargs["-o"]+"</b>'")
 	return 0
 end function
 
@@ -734,9 +740,9 @@ stealCommand["run"] = function(kwargs)
 	if params.len == 0 then return "At least 1 type of account needs to be specified"
 	
 	pw = {"Users": [], "Bank": [], "Mail": []}
-	if params["users"] then
+	if params.indexOf("users") != null then
 		showText("Stealing user passwords"+char(10))
-		tmpPwds = getUserCredentials(globals.hc)
+		tmpPwds = getUserCredentials(globals.current_shell)
 		if typeof(tmpPwds) == "string" then
 			showText(tmpPwds)
 		else
@@ -748,7 +754,7 @@ stealCommand["run"] = function(kwargs)
 		end if
 	end if
 
-	if params["bank"] then
+	if params.indexOf("bank") != null then
 		showText("Stealing bank passwords"+char(10))
 		bankContents = getUserConfigFileContents("Bank.txt", "bank")
 		if typeof(bankContents) == "string" then
@@ -764,14 +770,14 @@ stealCommand["run"] = function(kwargs)
 		end if
 	end if
 
-	if params["mail"] then
+	if params.indexOf("mail") != null then
 		showText("Stealing mail passwords"+char(10))
 		mailContents = getUserConfigFileContents("Mail.txt", "mail")
 		if typeof(mailContents) == "string" then
 			showText(mailContents)
 		else
 			for user in mailContents.indexes()
-				showText("Found mail passwords of '"+user+"': "+str(bankContents[user].len))
+				showText("Found mail passwords of '"+user+"': "+str(mailContents[user].len))
 				for passwd in mailContents[user]
 					showText(passwd)
 					pw["Mail"].push(passwd)
@@ -832,7 +838,7 @@ decipherCommand["Args"] = {
 	"input" : {"Description": "The input string or filename", "Type": "string", "Default":"0", "SupportsEnvVars":true}
 }
 decipherCommand["Parameters"] = {
-	"-f": {"Description": "Input is a filename", "Default": true}
+	"-f": {"Description": "Input is a filename", "Default": false}
 }
 decipherCommand["ExpectedResponses"] = {"number": [0]}
 decipherCommand["help"] = function()
@@ -852,7 +858,7 @@ decipherCommand["run"] = function(kwargs)
 	if kwargs["input"] == "0" then return "Nothing to decipher"
 	if kwargs["-f"] then
 		showText("File mode enabled")
-		tmpFile = globals.hc.File(kwargs["-f"])
+		tmpFile = globals.hc.File(kwargs["input"])
 		if not tmpFile then return "Decipher stopped - Invalid path"
 		if not tmpFile.has_permission("r") then return "Decipher stopped - Can't read file"
 		hashes = tmpFile.get_content().split(char(10))
@@ -869,7 +875,7 @@ end function
 
 commands["decipher"] = decipherCommand
 
-console = function(metaxploit,crypto,rshell_lib)
+console = function()
 	uname = home_dir.split("/")[-1]
 	globals.current_shell = null
 	globals.sid = null
